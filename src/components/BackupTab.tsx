@@ -1,0 +1,923 @@
+import React, { useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Archive,
+  CalendarClock,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  RotateCcw,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import {
+  Extracurricular,
+  Grade,
+  LearningCompetency,
+  LearningObjective,
+  SchoolSettings,
+  SemesterBackupSummary,
+  Student,
+  Subject,
+} from '../types/rapor';
+
+export interface BackupFileShape {
+  version: number;
+  exportedAt: string;
+  data: {
+    schoolSettings: Partial<SchoolSettings> | null;
+    students: Student[];
+    subjects: Subject[];
+    learningCompetencies?: LearningCompetency[];
+    learningObjectives?: LearningObjective[];
+    grades: Grade[];
+    extracurriculars: Extracurricular[];
+  };
+}
+
+interface BackupTabProps {
+  schoolSettings: SchoolSettings;
+  students: Student[];
+  subjects: Subject[];
+  learningCompetencies?: LearningCompetency[];
+  learningObjectives?: LearningObjective[];
+  grades: Grade[];
+  extracurriculars: Extracurricular[];
+  semesterBackups: SemesterBackupSummary[];
+  onDownloadBackup: () => Promise<BackupFileShape>;
+  onRestoreBackup: (payload: BackupFileShape) => Promise<{
+    studentsCount: number;
+    subjectsCount: number;
+    gradesCount: number;
+    extracurricularsCount: number;
+  }>;
+  onSaveSemesterArchive: (label?: string) => Promise<void>;
+  onDownloadSemesterArchive: (backupId: number) => Promise<{
+    academicYear: string;
+    semester: string;
+    snapshot: BackupFileShape;
+  }>;
+  onRestoreSemesterArchive: (backupId: number) => Promise<{
+    studentsCount: number;
+    subjectsCount: number;
+    gradesCount: number;
+    extracurricularsCount: number;
+  }>;
+  onDeleteSemesterArchive: (backupId: number) => Promise<void>;
+  onTransitionSemester: (payload: {
+    nextAcademicYear: string;
+    nextSemester: 'Ganjil' | 'Genap';
+    archiveLabel?: string;
+    clearGradesAndAttendance: boolean;
+    clearCpTp: boolean;
+  }) => Promise<{
+    nextAcademicYear: string;
+    nextSemester: string;
+    clearedSemesterEntries: boolean;
+    clearedCpTp: boolean;
+  }>;
+  onOpenSettings?: () => void;
+}
+
+function slugPart(val: string): string {
+  return String(val || '')
+    .trim()
+    .replace(/\//g, '-')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_');
+}
+
+function suggestNextPeriod(currentYear: string, currentSemester: string): {
+  nextYear: string;
+  nextSemester: 'Ganjil' | 'Genap';
+} {
+  if (currentSemester === 'Ganjil') {
+    return { nextYear: currentYear || '2026/2027', nextSemester: 'Genap' };
+  }
+  const match = (currentYear || '').match(/^(\d{4})\/(\d{4})$/);
+  if (match) {
+    const start = Number(match[1]) + 1;
+    const end = Number(match[2]) + 1;
+    return { nextYear: `${start}/${end}`, nextSemester: 'Ganjil' };
+  }
+  return { nextYear: currentYear || '2027/2028', nextSemester: 'Ganjil' };
+}
+
+export const BackupTab: React.FC<BackupTabProps> = ({
+  schoolSettings,
+  students,
+  subjects,
+  learningCompetencies = [],
+  learningObjectives = [],
+  grades,
+  extracurriculars,
+  semesterBackups,
+  onDownloadBackup,
+  onRestoreBackup,
+  onSaveSemesterArchive,
+  onDownloadSemesterArchive,
+  onRestoreSemesterArchive,
+  onDeleteSemesterArchive,
+  onTransitionSemester,
+  onOpenSettings,
+}) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [archiveLabel, setArchiveLabel] = useState('');
+  const [archiving, setArchiving] = useState(false);
+  const [selectedFileName, setSelectedFileName] = useState<string>('');
+  const [parsedBackup, setParsedBackup] = useState<BackupFileShape | null>(null);
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const [busyArchiveId, setBusyArchiveId] = useState<number | null>(null);
+  const [confirmRestoreArchiveId, setConfirmRestoreArchiveId] = useState<number | null>(null);
+  const [confirmDeleteArchiveId, setConfirmDeleteArchiveId] = useState<number | null>(null);
+
+  const initialNext = suggestNextPeriod(
+    schoolSettings.academicYear,
+    schoolSettings.semester
+  );
+  const [nextAcademicYear, setNextAcademicYear] = useState(initialNext.nextYear);
+  const [nextSemester, setNextSemester] = useState<'Ganjil' | 'Genap'>(
+    initialNext.nextSemester
+  );
+  const [clearGradesOnTransition, setClearGradesOnTransition] = useState(false);
+  const [clearCpTpOnTransition, setClearCpTpOnTransition] = useState(false);
+  const [confirmTransition, setConfirmTransition] = useState(false);
+  const [transitioning, setTransitioning] = useState(false);
+
+  const triggerJsonDownload = (
+    snapshot: BackupFileShape,
+    academicYear: string,
+    semester: string
+  ) => {
+    const dateTag = new Date().toISOString().slice(0, 10);
+    const yearSlug = slugPart(academicYear || 'TA');
+    const semSlug = slugPart(semester || 'Ganjil');
+    const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
+      type: 'application/json;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Backup_ERapor_${yearSlug}_${semSlug}_${dateTag}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSaveArchiveToServer = async () => {
+    setArchiving(true);
+    setFeedback(null);
+    try {
+      await onSaveSemesterArchive(archiveLabel.trim() || undefined);
+      setArchiveLabel('');
+      setFeedback({
+        type: 'ok',
+        text: `Arsip backup untuk Tahun Pelajaran ${schoolSettings.academicYear} Semester ${schoolSettings.semester} berhasil disimpan ke server.`,
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan arsip semester.',
+      });
+    } finally {
+      setArchiving(false);
+    }
+  };
+
+  const handleExportJson = async () => {
+    setDownloading(true);
+    setFeedback(null);
+    try {
+      const snapshot = await onDownloadBackup();
+      triggerJsonDownload(snapshot, schoolSettings.academicYear, schoolSettings.semester);
+      setFeedback({
+        type: 'ok',
+        text: `File cadangan ${schoolSettings.academicYear} Semester ${schoolSettings.semester} berhasil diunduh (${snapshot.data.students.length} murid, ${snapshot.data.grades.length} entri nilai).`,
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal membuat file backup.',
+      });
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleExportFullCsv = () => {
+    const gradeLookup = new Map<string, Grade>();
+    grades.forEach((g) => gradeLookup.set(`${g.studentId}-${g.subjectId}`, g));
+
+    const headers = [
+      'Tahun Pelajaran',
+      'Semester',
+      'NIS',
+      'NISN',
+      'Nama Lengkap',
+      'L/P',
+      'Kelas',
+      'Tempat Lahir',
+      'Tanggal Lahir',
+      'Agama',
+      'Orang Tua',
+      'Sakit',
+      'Izin',
+      'Alpha',
+      'Catatan Wali Kelas',
+      ...subjects.map((s) => `${s.code} - ${s.name}`),
+    ];
+
+    const escapeCsv = (val: string | number) => {
+      const str = String(val ?? '');
+      if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+
+    const lines = [
+      headers.map(escapeCsv).join(','),
+      ...students.map((st) =>
+        [
+          schoolSettings.academicYear,
+          schoolSettings.semester,
+          st.nis,
+          st.nisn,
+          st.fullName,
+          st.gender,
+          st.className,
+          st.birthPlace,
+          st.birthDate,
+          st.religion,
+          st.parentName,
+          st.sickDays,
+          st.permitDays,
+          st.absentDays,
+          st.homeroomNote,
+          ...subjects.map((sub) => gradeLookup.get(`${st.id}-${sub.id}`)?.finalScore ?? ''),
+        ]
+          .map(escapeCsv)
+          .join(',')
+      ),
+    ];
+
+    const dateTag = new Date().toISOString().slice(0, 10);
+    const yearSlug = slugPart(schoolSettings.academicYear || 'TA');
+    const semSlug = slugPart(schoolSettings.semester || 'Ganjil');
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Arsip_Murid_Nilai_${yearSlug}_${semSlug}_${dateTag}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setFeedback(null);
+    setConfirmReplace(false);
+    const file = e.target.files?.[0];
+    if (!file) {
+      setSelectedFileName('');
+      setParsedBackup(null);
+      return;
+    }
+
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as BackupFileShape;
+      if (
+        !parsed ||
+        parsed.version !== 1 ||
+        !parsed.data ||
+        !Array.isArray(parsed.data.students) ||
+        !Array.isArray(parsed.data.subjects)
+      ) {
+        setParsedBackup(null);
+        setSelectedFileName('');
+        setFeedback({
+          type: 'err',
+          text: 'File JSON bukan format cadangan E-Rapor Digital yang valid.',
+        });
+        return;
+      }
+      setSelectedFileName(file.name);
+      setParsedBackup(parsed);
+    } catch {
+      setParsedBackup(null);
+      setSelectedFileName('');
+      setFeedback({
+        type: 'err',
+        text: 'File gagal dibaca. Pastikan Anda memilih file .json hasil unduhan Backup E-Rapor.',
+      });
+    }
+  };
+
+  const handleRestore = async () => {
+    if (!parsedBackup || !confirmReplace) return;
+    setRestoring(true);
+    setFeedback(null);
+    try {
+      const summary = await onRestoreBackup(parsedBackup);
+      setParsedBackup(null);
+      setSelectedFileName('');
+      setConfirmReplace(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setFeedback({
+        type: 'ok',
+        text: `Pemulihan berhasil: ${summary.studentsCount} murid, ${summary.subjectsCount} mata pelajaran, ${summary.gradesCount} nilai, dan ${summary.extracurricularsCount} ekstrakurikuler dipulihkan ke PostgreSQL.`,
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memulihkan data backup.',
+      });
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleDownloadArchivedItem = async (item: SemesterBackupSummary) => {
+    setBusyArchiveId(item.id);
+    setFeedback(null);
+    try {
+      const res = await onDownloadSemesterArchive(item.id);
+      triggerJsonDownload(res.snapshot, res.academicYear, res.semester);
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mengunduh arsip backup.',
+      });
+    } finally {
+      setBusyArchiveId(null);
+    }
+  };
+
+  const handleRestoreArchivedItem = async (item: SemesterBackupSummary) => {
+    setBusyArchiveId(item.id);
+    setFeedback(null);
+    try {
+      const summary = await onRestoreSemesterArchive(item.id);
+      setConfirmRestoreArchiveId(null);
+      setFeedback({
+        type: 'ok',
+        text: `Arsip ${item.academicYear} Semester ${item.semester} berhasil dipulihkan (${summary.studentsCount} murid, ${summary.gradesCount} entri nilai).`,
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memulihkan arsip backup.',
+      });
+    } finally {
+      setBusyArchiveId(null);
+    }
+  };
+
+  const handleDeleteArchivedItem = async (item: SemesterBackupSummary) => {
+    setBusyArchiveId(item.id);
+    setFeedback(null);
+    try {
+      await onDeleteSemesterArchive(item.id);
+      setConfirmDeleteArchiveId(null);
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menghapus arsip backup.',
+      });
+    } finally {
+      setBusyArchiveId(null);
+    }
+  };
+
+  const handleStartNewSemester = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nextAcademicYear.trim() || !confirmTransition) return;
+    setTransitioning(true);
+    setFeedback(null);
+    try {
+      const res = await onTransitionSemester({
+        nextAcademicYear: nextAcademicYear.trim(),
+        nextSemester,
+        clearGradesAndAttendance: clearGradesOnTransition,
+        clearCpTp: clearCpTpOnTransition,
+      });
+      setConfirmTransition(false);
+      const upcoming = suggestNextPeriod(res.nextAcademicYear, res.nextSemester);
+      setNextAcademicYear(upcoming.nextYear);
+      setNextSemester(upcoming.nextSemester);
+      const clearedParts: string[] = [];
+      if (res.clearedSemesterEntries) clearedParts.push('nilai, eskul, absensi & catatan');
+      if (res.clearedCpTp) clearedParts.push('Elemen, CP & TP');
+      const clearedInfo =
+        clearedParts.length > 0 ? ` (${clearedParts.join(' serta ')} semester baru dikosongkan)` : '';
+      setFeedback({
+        type: 'ok',
+        text: `Arsip semester sebelumnya tersimpan. Aplikasi kini aktif pada Tahun Pelajaran ${res.nextAcademicYear} Semester ${res.nextSemester}${clearedInfo}.`,
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal beralih ke semester baru.',
+      });
+    } finally {
+      setTransitioning(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6 max-w-5xl">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-950">
+            Backup &amp; Restore Data Per Semester
+          </h1>
+          <p className="text-sm text-slate-600 mt-1">
+            Simpan arsip cadangan terpisah setiap selesai mengisi semester agar data tiap Tahun Pelajaran tetap tersimpan aman dan rapi.
+          </p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-lg px-4 py-2.5 flex items-center gap-3 text-xs">
+          <div>
+            <span className="text-slate-500">Periode Aktif:</span>{' '}
+            <span className="font-mono font-bold text-slate-950">
+              {schoolSettings.academicYear}
+            </span>{' '}
+            ·{' '}
+            <span className="font-semibold text-blue-800">
+              Semester {schoolSettings.semester}
+            </span>
+          </div>
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="font-semibold text-blue-800 hover:underline pl-2 border-l border-slate-200"
+            >
+              Ubah Tahun/Semester
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Ringkasan Isi Database Saat Ini */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <div className="text-xs font-medium text-slate-500">Murid</div>
+          <div className="text-xl font-bold font-mono tabular-nums text-slate-950 mt-1">
+            {students.length}
+          </div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <div className="text-xs font-medium text-slate-500">Mata Pelajaran</div>
+          <div className="text-xl font-bold font-mono tabular-nums text-slate-950 mt-1">
+            {subjects.length}
+          </div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <div className="text-xs font-medium text-slate-500">Elemen/CP · TP</div>
+          <div className="text-xl font-bold font-mono tabular-nums text-slate-950 mt-1">
+            {learningCompetencies.length} · {learningObjectives.length}
+          </div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <div className="text-xs font-medium text-slate-500">Entri Nilai</div>
+          <div className="text-xl font-bold font-mono tabular-nums text-slate-950 mt-1">
+            {grades.length}
+          </div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <div className="text-xs font-medium text-slate-500">Arsip Semester Tersimpan</div>
+          <div className="text-xl font-bold font-mono tabular-nums text-slate-950 mt-1">
+            {semesterBackups.length}
+          </div>
+        </div>
+      </div>
+
+      {feedback && (
+        <div
+          className={`p-4 rounded-xl border text-sm flex items-start gap-2.5 ${
+            feedback.type === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-red-50 border-red-200 text-red-900'
+          }`}
+        >
+          {feedback.type === 'ok' ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+          )}
+          <span>{feedback.text}</span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+        {/* Card 1: Simpan Arsip Semester Ini & Unduh */}
+        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div>
+            <h2 className="text-base font-bold text-slate-950">
+              1. Backup Semester Aktif ({schoolSettings.academicYear} · {schoolSettings.semester})
+            </h2>
+            <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+              Simpan arsip langsung ke database server per semester atau unduh file cadangan ke komputer/Google Drive sekolah.
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Label / Catatan Arsip (Opsional)
+            </label>
+            <input
+              type="text"
+              value={archiveLabel}
+              onChange={(e) => setArchiveLabel(e.target.value)}
+              placeholder={`Contoh: Rapor Akhir ${schoolSettings.academicYear} ${schoolSettings.semester}`}
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-800"
+            />
+          </div>
+
+          <div className="space-y-2.5 pt-1">
+            <button
+              type="button"
+              onClick={handleSaveArchiveToServer}
+              disabled={archiving}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-blue-800 hover:bg-blue-900 disabled:opacity-60 rounded-lg transition-colors"
+            >
+              <Archive className="w-4 h-4" />
+              {archiving
+                ? 'Menyimpan Arsip...'
+                : `Simpan Arsip ${schoolSettings.academicYear} (${schoolSettings.semester})`}
+            </button>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={handleExportJson}
+                disabled={downloading}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-300 disabled:opacity-60 rounded-lg transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {downloading ? 'Menyiapkan...' : 'Unduh Backup (.json)'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportFullCsv}
+                disabled={students.length === 0}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-300 disabled:opacity-60 rounded-lg transition-colors"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Unduh Rekap Excel (.csv)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Card 2: Pulihkan dari File JSON */}
+        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+          <div>
+            <h2 className="text-base font-bold text-slate-950">2. Pulihkan dari File (.json)</h2>
+            <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+              Pilih file cadangan{' '}
+              <span className="font-mono font-semibold text-slate-800">.json</span> dari semester mana pun untuk mengembalikan data tersebut ke ruang kerja aktif.
+            </p>
+          </div>
+
+          <div>
+            <label
+              htmlFor="restore-file-input"
+              className="flex flex-col items-center justify-center border border-dashed border-slate-300 rounded-lg p-5 cursor-pointer hover:bg-slate-50 transition-colors text-center"
+            >
+              <Upload className="w-5 h-5 text-slate-500 mb-2" />
+              <span className="text-xs font-semibold text-slate-800">
+                {selectedFileName || 'Klik untuk memilih file Backup (.json)'}
+              </span>
+              <span className="text-[11px] text-slate-500 mt-1">
+                Format yang didukung: Backup_ERapor_*.json
+              </span>
+              <input
+                ref={fileInputRef}
+                id="restore-file-input"
+                type="file"
+                accept=".json,application/json"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            </label>
+          </div>
+
+          {parsedBackup && (
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
+              <div className="text-xs font-semibold text-slate-900">
+                Pratinjau Isi File Backup
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-xs text-slate-600">
+                <div>
+                  Sekolah:{' '}
+                  <span className="font-medium text-slate-900">
+                    {parsedBackup.data.schoolSettings?.schoolName || '-'}
+                  </span>
+                </div>
+                <div>
+                  Periode:{' '}
+                  <span className="font-mono font-semibold text-slate-900">
+                    {parsedBackup.data.schoolSettings?.academicYear || '-'} ·{' '}
+                    {parsedBackup.data.schoolSettings?.semester || '-'}
+                  </span>
+                </div>
+                <div>
+                  Murid:{' '}
+                  <span className="font-mono font-semibold text-slate-900">
+                    {parsedBackup.data.students.length}
+                  </span>
+                </div>
+                <div>
+                  Mapel / Nilai:{' '}
+                  <span className="font-mono font-semibold text-slate-900">
+                    {parsedBackup.data.subjects.length} / {parsedBackup.data.grades?.length ?? 0}
+                  </span>
+                </div>
+                <div>
+                  Elemen/CP &amp; TP:{' '}
+                  <span className="font-mono font-semibold text-slate-900">
+                    {parsedBackup.data.learningCompetencies?.length ?? 0} CP ·{' '}
+                    {parsedBackup.data.learningObjectives?.length ?? 0} TP
+                  </span>
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2 pt-2 border-t border-slate-200 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={confirmReplace}
+                  onChange={(e) => setConfirmReplace(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300 text-blue-800"
+                />
+                <span>
+                  Saya mengerti seluruh data aktif saat ini akan diganti dengan data dari file backup di atas.
+                </span>
+              </label>
+
+              <button
+                type="button"
+                onClick={handleRestore}
+                disabled={!confirmReplace || restoring}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50 rounded-lg transition-colors"
+              >
+                <RotateCcw className="w-4 h-4" />
+                {restoring ? 'Memulihkan Database...' : 'Pulihkan Data Sekarang'}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Daftar Arsip Tersimpan Per Semester */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 bg-slate-50/70">
+          <h2 className="text-sm font-bold text-slate-950">
+            3. Daftar Arsip Backup Per Semester (Tersimpan di Database)
+          </h2>
+          <p className="text-xs text-slate-600 mt-0.5">
+            Setiap arsip semester dapat diunduh ulang sebagai file .json atau dipulihkan kapan saja.
+          </p>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                <th className="px-4 py-3">Tahun Pelajaran</th>
+                <th className="px-3 py-3">Semester</th>
+                <th className="px-4 py-3">Label Arsip</th>
+                <th className="px-4 py-3">Ringkasan Data</th>
+                <th className="px-3 py-3">Tanggal Simpan</th>
+                <th className="px-4 py-3 text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {semesterBackups.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">
+                    Belum ada arsip semester yang disimpan di database. Klik tombol &ldquo;Simpan Arsip&rdquo; di atas pada akhir semester.
+                  </td>
+                </tr>
+              ) : (
+                semesterBackups.map((item) => {
+                  const isBusy = busyArchiveId === item.id;
+                  const savedDate = new Date(item.createdAt).toLocaleDateString('id-ID', {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  });
+                  return (
+                    <tr key={item.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3 font-mono font-semibold text-slate-950">
+                        {item.academicYear}
+                      </td>
+                      <td className="px-3 py-3 text-xs font-semibold text-blue-800">
+                        {item.semester}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-800">
+                        {item.label || `Arsip ${item.academicYear} ${item.semester}`}
+                      </td>
+                      <td className="px-4 py-3 text-xs font-mono tabular-nums text-slate-600">
+                        {item.studentsCount} murid · {item.gradesCount} nilai ·{' '}
+                        {item.extracurricularsCount} eskul
+                      </td>
+                      <td className="px-3 py-3 text-xs text-slate-500 whitespace-nowrap">
+                        {savedDate}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDownloadArchivedItem(item)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md disabled:opacity-50"
+                          >
+                            <Download className="w-3 h-3" />
+                            .json
+                          </button>
+
+                          {confirmRestoreArchiveId === item.id ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleRestoreArchivedItem(item)}
+                              className="px-2.5 py-1 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-md disabled:opacity-50"
+                            >
+                              {isBusy ? '...' : 'Konfirmasi Pulihkan'}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setConfirmRestoreArchiveId(item.id);
+                                setConfirmDeleteArchiveId(null);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md disabled:opacity-50"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              Pulihkan
+                            </button>
+                          )}
+
+                          {confirmDeleteArchiveId === item.id ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleDeleteArchivedItem(item)}
+                              className="px-2 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md"
+                            >
+                              Hapus?
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setConfirmDeleteArchiveId(item.id);
+                                setConfirmRestoreArchiveId(null);
+                              }}
+                              aria-label={`Hapus arsip ${item.academicYear} ${item.semester}`}
+                              className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Bagian 4: Transisi Semester / Tahun Pelajaran Baru */}
+      <form
+        onSubmit={handleStartNewSemester}
+        className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+      >
+        <div className="flex items-start gap-3">
+          <CalendarClock className="w-5 h-5 text-blue-800 shrink-0 mt-0.5" />
+          <div>
+            <h2 className="text-base font-bold text-slate-950">
+              4. Tutup Semester Berjalan &amp; Aktifkan Semester Baru
+            </h2>
+            <p className="text-xs text-slate-600 mt-1">
+              Otomatis menyimpan arsip lengkap periode sekarang (
+              <span className="font-semibold">
+                {schoolSettings.academicYear} · Semester {schoolSettings.semester}
+              </span>
+              ) ke daftar arsip di atas, lalu memindahkan aplikasi ke Tahun Pelajaran / Semester berikutnya.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Tahun Pelajaran Baru
+            </label>
+            <input
+              type="text"
+              required
+              list="transition-year-suggestions"
+              value={nextAcademicYear}
+              onChange={(e) => setNextAcademicYear(e.target.value)}
+              placeholder="Contoh: 2026/2027"
+              className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-blue-800"
+            />
+            <datalist id="transition-year-suggestions">
+              <option value="2026/2027" />
+              <option value="2027/2028" />
+              <option value="2028/2029" />
+              <option value="2029/2030" />
+            </datalist>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Semester Baru
+            </label>
+            <select
+              value={nextSemester}
+              onChange={(e) =>
+                setNextSemester(e.target.value === 'Genap' ? 'Genap' : 'Ganjil')
+              }
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-blue-800"
+            >
+              <option value="Ganjil">Ganjil</option>
+              <option value="Genap">Genap</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="space-y-2.5 pt-1">
+          <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={clearGradesOnTransition}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setClearGradesOnTransition(checked);
+                if (checked) {
+                  setClearCpTpOnTransition(true);
+                }
+              }}
+              className="mt-0.5 rounded border-slate-300 text-blue-800"
+            />
+            <span>
+              Kosongkan entri nilai rapor, ekstrakurikuler, absensi, catatan wali, &amp; status publikasi portal untuk memulai pengisian semester baru (biodata murid, kelas, konsentrasi keahlian, dan mapel tetap dipertahankan).
+            </span>
+          </label>
+
+          <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={clearCpTpOnTransition}
+              onChange={(e) => setClearCpTpOnTransition(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 text-blue-800"
+            />
+            <span>
+              Kosongkan juga daftar Elemen, CP &amp; TP aktif untuk semester baru (data Elemen, CP &amp; TP semester ini tetap tersimpan aman di arsip semester sebelumnya).
+            </span>
+          </label>
+
+          <label className="flex items-start gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={confirmTransition}
+              onChange={(e) => setConfirmTransition(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 text-blue-800"
+            />
+            <span>
+              Saya sudah memeriksa data semester {schoolSettings.academicYear} ({schoolSettings.semester}) dan siap mengarsipkan lalu beralih ke periode baru di atas.
+            </span>
+          </label>
+        </div>
+
+        <div className="pt-2 flex justify-end">
+          <button
+            type="submit"
+            disabled={!confirmTransition || transitioning}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors"
+          >
+            <Archive className="w-3.5 h-3.5" />
+            {transitioning
+              ? 'Memproses Pergantian Semester...'
+              : 'Arsipkan Semester Ini & Aktifkan Semester Baru'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};

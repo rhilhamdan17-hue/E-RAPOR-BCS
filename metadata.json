@@ -1,0 +1,6 @@
+{
+  "name": "E-Rapor Digital",
+  "description": "Sistem pengelolaan nilai rapor siswa, leger kelas, capaian kompetensi, dan cetak rapor Kurikulum Merdeka berbasis PostgreSQL.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

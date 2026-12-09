@@ -1,0 +1,1197 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  Award,
+  BarChart3,
+  BookMarked,
+  BookOpen,
+  ClipboardList,
+  DatabaseBackup,
+  FileSpreadsheet,
+  Layers,
+  LayoutDashboard,
+  ListChecks,
+  LogOut,
+  Menu,
+  Printer,
+  Settings,
+  TableProperties,
+  UserCog,
+  Users,
+  X,
+} from 'lucide-react';
+import { auth, googleAuthProvider } from './lib/firebase';
+import { AuthPortal, PortalRoleMode } from './components/AuthPortal';
+import { OverviewTab } from './components/OverviewTab';
+import { AdminProgressTab } from './components/AdminProgressTab';
+import { GradeInputTab } from './components/GradeInputTab';
+import { StudentsTab } from './components/StudentsTab';
+import { ClassesTab } from './components/ClassesTab';
+import { SubjectsTab } from './components/SubjectsTab';
+import { CpTpTab } from './components/CpTpTab';
+import { AttendanceExtraTab } from './components/AttendanceExtraTab';
+import { ExtracurricularTab } from './components/ExtracurricularTab';
+import { LedgerTab } from './components/LedgerTab';
+import { PrintReportTab } from './components/PrintReportTab';
+import { CoverPrintTab } from './components/CoverPrintTab';
+import { SettingsTab } from './components/SettingsTab';
+import { BackupFileShape, BackupTab } from './components/BackupTab';
+import { TeachersTab } from './components/TeachersTab';
+import {
+  Grade,
+  LearningCompetency,
+  SchoolSettings,
+  Student,
+  Subject,
+  WorkspaceData,
+} from './types/rapor';
+
+type TabKey =
+  | 'overview'
+  | 'progress'
+  | 'grades'
+  | 'classes'
+  | 'students'
+  | 'subjects'
+  | 'cptp'
+  | 'attendance'
+  | 'extracurriculars'
+  | 'ledger'
+  | 'cover'
+  | 'print'
+  | 'teachers'
+  | 'backup'
+  | 'settings';
+
+export default function App() {
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [workspace, setWorkspace] = useState<WorkspaceData | null>(null);
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<TabKey>('overview');
+  const [selectedPrintStudentId, setSelectedPrintStudentId] = useState<number>(0);
+  const [selectedCpTpSubjectId, setSelectedCpTpSubjectId] = useState<number>(0);
+  const [requestedRoleView, setRequestedRoleView] = useState<PortalRoleMode | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mainScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
+
+  const apiFetch = useCallback(
+    async <T,>(url: string, options: RequestInit = {}): Promise<T> => {
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        throw new Error('Sesi tidak ditemukan. Silakan masuk kembali.');
+      }
+      const idToken = await currentUser.getIdToken();
+      const res = await fetch(url, {
+        ...options,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+          ...(options.headers || {}),
+        },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Permintaan ke server gagal.');
+      }
+      return data as T;
+    },
+    []
+  );
+
+  const loadWorkspace = useCallback(async () => {
+    setWorkspaceLoading(true);
+    setWorkspaceError(null);
+    try {
+      const data = await apiFetch<WorkspaceData>('/api/workspace');
+      setWorkspace(data);
+      if (data.students.length > 0) {
+        setSelectedPrintStudentId((prev) =>
+          data.students.some((s) => s.id === prev) ? prev : data.students[0].id
+        );
+      }
+    } catch (err: unknown) {
+      setWorkspaceError(
+        err instanceof Error ? err.message : 'Gagal memuat data workspace.'
+      );
+    } finally {
+      setWorkspaceLoading(false);
+    }
+  }, [apiFetch]);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+      if (user) {
+        loadWorkspace();
+      } else {
+        setWorkspace(null);
+      }
+    });
+    return () => unsub();
+  }, [loadWorkspace]);
+
+  const handleGoogleLogin = async (portalRole: PortalRoleMode = 'admin') => {
+    setAuthLoading(true);
+    setAuthError(null);
+    setRequestedRoleView(portalRole);
+    try {
+      await signInWithPopup(auth, googleAuthProvider);
+    } catch (err: unknown) {
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal masuk dengan Google. Pastikan pop-up browser diizinkan.'
+      );
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await signOut(auth);
+    setWorkspace(null);
+    setRequestedRoleView(null);
+    setActiveTab('overview');
+  };
+
+  const handleSaveSettings = async (data: Partial<SchoolSettings>) => {
+    await apiFetch('/api/settings', { method: 'PUT', body: JSON.stringify(data) });
+    await loadWorkspace();
+  };
+
+  const handleCreateStudent = async (data: Partial<Student>) => {
+    await apiFetch('/api/students', { method: 'POST', body: JSON.stringify(data) });
+    await loadWorkspace();
+  };
+
+  const handleUpdateStudent = async (id: number, data: Partial<Student>) => {
+    await apiFetch(`/api/students/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+    await loadWorkspace();
+  };
+
+  const handleDeleteStudent = async (id: number) => {
+    await apiFetch(`/api/students/${id}`, { method: 'DELETE' });
+    await loadWorkspace();
+  };
+
+  const handleBatchImport = async (rows: Array<Record<string, string>>) => {
+    await apiFetch('/api/students/import', { method: 'POST', body: JSON.stringify({ rows }) });
+    await loadWorkspace();
+  };
+
+  const handleCreateSubject = async (data: Partial<Subject>) => {
+    await apiFetch('/api/subjects', { method: 'POST', body: JSON.stringify(data) });
+    await loadWorkspace();
+  };
+
+  const handleUpdateSubject = async (id: number, data: Partial<Subject>) => {
+    await apiFetch(`/api/subjects/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+    await loadWorkspace();
+  };
+
+  const handleDeleteSubject = async (id: number) => {
+    await apiFetch(`/api/subjects/${id}`, { method: 'DELETE' });
+    await loadWorkspace();
+  };
+
+  const handleSaveGrades = async (items: Grade[]) => {
+    await apiFetch('/api/grades/batch', { method: 'PUT', body: JSON.stringify({ items }) });
+    await loadWorkspace();
+  };
+
+  const handleCreateActivity = async (payload: {
+    name: string;
+    coachMemberId: number | null;
+    description: string;
+    sortOrder: number;
+  }) => {
+    await apiFetch('/api/eskul-activities', { method: 'POST', body: JSON.stringify(payload) });
+    await loadWorkspace();
+  };
+
+  const handleUpdateActivity = async (
+    activityId: number,
+    payload: {
+      name?: string;
+      coachMemberId?: number | null;
+      description?: string;
+      sortOrder?: number;
+    }
+  ) => {
+    await apiFetch(`/api/eskul-activities/${activityId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    await loadWorkspace();
+  };
+
+  const handleDeleteActivity = async (activityId: number) => {
+    await apiFetch(`/api/eskul-activities/${activityId}`, { method: 'DELETE' });
+    await loadWorkspace();
+  };
+
+  const handleSaveActivityEntries = async (
+    activityId: number,
+    participants: Array<{ studentId: number; predicate: string; description: string }>
+  ) => {
+    await apiFetch(`/api/eskul-activities/${activityId}/entries`, {
+      method: 'PUT',
+      body: JSON.stringify({ participants }),
+    });
+    await loadWorkspace();
+  };
+
+  const handleSaveMember = async (payload: {
+    id?: number;
+    email: string;
+    name: string;
+    nip: string;
+    signatureUrl?: string;
+    isAdmin: boolean;
+    homeroomClassIds: number[];
+    coachedActivityIds: number[];
+    assignments: Array<{ subjectId: number; classId: number }>;
+  }) => {
+    await apiFetch('/api/members', { method: 'POST', body: JSON.stringify(payload) });
+    await loadWorkspace();
+  };
+
+  const handleDeleteMember = async (memberId: number) => {
+    await apiFetch(`/api/members/${memberId}`, { method: 'DELETE' });
+    await loadWorkspace();
+  };
+
+  const handleCreateMajor = async (payload: {
+    code?: string;
+    name: string;
+    sortOrder: number;
+  }) => {
+    await apiFetch('/api/majors', { method: 'POST', body: JSON.stringify(payload) });
+    await loadWorkspace();
+  };
+
+  const handleUpdateMajor = async (
+    majorId: number,
+    payload: { code?: string; name?: string; sortOrder?: number }
+  ) => {
+    await apiFetch(`/api/majors/${majorId}`, { method: 'PUT', body: JSON.stringify(payload) });
+    await loadWorkspace();
+  };
+
+  const handleDeleteMajor = async (majorId: number) => {
+    await apiFetch(`/api/majors/${majorId}`, { method: 'DELETE' });
+    await loadWorkspace();
+  };
+
+  const handleCreateClass = async (payload: {
+    name: string;
+    majorId?: number | null;
+    major?: string;
+    phase: string;
+    homeroomMemberId?: number | null;
+    sortOrder: number;
+  }) => {
+    await apiFetch('/api/classes', { method: 'POST', body: JSON.stringify(payload) });
+    await loadWorkspace();
+  };
+
+  const handleUpdateClass = async (
+    classId: number,
+    payload: {
+      name?: string;
+      majorId?: number | null;
+      major?: string;
+      phase?: string;
+      homeroomMemberId?: number | null;
+      sortOrder?: number;
+    }
+  ) => {
+    await apiFetch(`/api/classes/${classId}`, { method: 'PUT', body: JSON.stringify(payload) });
+    await loadWorkspace();
+  };
+
+  const handleDeleteClass = async (classId: number) => {
+    await apiFetch(`/api/classes/${classId}`, { method: 'DELETE' });
+    await loadWorkspace();
+  };
+
+  const handleCreateCp = async (payload: {
+    subjectId: number;
+    element?: string;
+    code: string;
+    phase: string;
+    description: string;
+    sortOrder: number;
+  }): Promise<LearningCompetency> => {
+    const created = await apiFetch<LearningCompetency>('/api/cps', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    await loadWorkspace();
+    return created;
+  };
+
+  const handleUpdateCp = async (
+    cpId: number,
+    payload: {
+      element?: string;
+      code?: string;
+      phase?: string;
+      description?: string;
+      sortOrder?: number;
+    }
+  ) => {
+    await apiFetch(`/api/cps/${cpId}`, { method: 'PUT', body: JSON.stringify(payload) });
+    await loadWorkspace();
+  };
+
+  const handleDeleteCp = async (cpId: number) => {
+    await apiFetch(`/api/cps/${cpId}`, { method: 'DELETE' });
+    await loadWorkspace();
+  };
+
+  const handleCreateTp = async (payload: {
+    subjectId: number;
+    competencyId: number;
+    code: string;
+    description: string;
+    sortOrder: number;
+  }) => {
+    await apiFetch('/api/tps', { method: 'POST', body: JSON.stringify(payload) });
+    await loadWorkspace();
+  };
+
+  const handleUpdateTp = async (
+    tpId: number,
+    payload: { code?: string; description?: string; sortOrder?: number }
+  ) => {
+    await apiFetch(`/api/tps/${tpId}`, { method: 'PUT', body: JSON.stringify(payload) });
+    await loadWorkspace();
+  };
+
+  const handleDeleteTp = async (tpId: number) => {
+    await apiFetch(`/api/tps/${tpId}`, { method: 'DELETE' });
+    await loadWorkspace();
+  };
+
+  const handleSeedCpTp = async (subjectId: number) => {
+    await apiFetch(`/api/subjects/${subjectId}/seed-cptp`, { method: 'POST' });
+    await loadWorkspace();
+  };
+
+  const handleClearSubjectCpTp = async (subjectId: number) => {
+    await apiFetch(`/api/subjects/${subjectId}/cptp`, { method: 'DELETE' });
+    await loadWorkspace();
+  };
+
+  const handleOpenCpTpForSubject = (subjectId: number) => {
+    setSelectedCpTpSubjectId(subjectId);
+    setActiveTab('cptp');
+    setMobileMenuOpen(false);
+  };
+
+  const handleOpenStudentReport = (studentId: number) => {
+    setSelectedPrintStudentId(studentId);
+    setActiveTab('print');
+    setMobileMenuOpen(false);
+  };
+
+  const handleDownloadBackup = async () => {
+    return await apiFetch<BackupFileShape>('/api/backup');
+  };
+
+  const handleRestoreBackup = async (payload: unknown) => {
+    const summary = await apiFetch<{
+      studentsCount: number;
+      subjectsCount: number;
+      gradesCount: number;
+      extracurricularsCount: number;
+    }>('/api/restore', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    await loadWorkspace();
+    return summary;
+  };
+
+  const handleSaveSemesterArchive = async (label?: string) => {
+    await apiFetch('/api/semester-backups', {
+      method: 'POST',
+      body: JSON.stringify({ label }),
+    });
+    await loadWorkspace();
+  };
+
+  const handleDownloadSemesterArchive = async (backupId: number) => {
+    return await apiFetch<{
+      academicYear: string;
+      semester: string;
+      snapshot: BackupFileShape;
+    }>(`/api/semester-backups/${backupId}/download`);
+  };
+
+  const handleRestoreSemesterArchive = async (backupId: number) => {
+    const summary = await apiFetch<{
+      studentsCount: number;
+      subjectsCount: number;
+      gradesCount: number;
+      extracurricularsCount: number;
+    }>(`/api/semester-backups/${backupId}/restore`, {
+      method: 'POST',
+    });
+    await loadWorkspace();
+    return summary;
+  };
+
+  const handleDeleteSemesterArchive = async (backupId: number) => {
+    await apiFetch(`/api/semester-backups/${backupId}`, {
+      method: 'DELETE',
+    });
+    await loadWorkspace();
+  };
+
+  const handleTransitionSemester = async (payload: {
+    nextAcademicYear: string;
+    nextSemester: 'Ganjil' | 'Genap';
+    archiveLabel?: string;
+    clearGradesAndAttendance: boolean;
+    clearCpTp: boolean;
+  }) => {
+    const res = await apiFetch<{
+      nextAcademicYear: string;
+      nextSemester: string;
+      clearedSemesterEntries: boolean;
+      clearedCpTp: boolean;
+    }>('/api/semester-transition', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    await loadWorkspace();
+    return res;
+  };
+
+  const availableRoleViews = useMemo<PortalRoleMode[]>(() => {
+    if (!workspace) return [];
+    const views: PortalRoleMode[] = [];
+    if (workspace.currentMember.isAdmin) views.push('admin');
+    if (workspace.currentMember.isAdmin || workspace.currentMember.homeroomClassIds.length > 0) {
+      views.push('wali');
+    }
+    if (workspace.currentMember.isAdmin || workspace.currentMember.assignments.length > 0) {
+      views.push('mapel');
+    }
+    if (workspace.currentMember.isAdmin || workspace.currentMember.coachedActivityIds.length > 0) {
+      views.push('eskul');
+    }
+    if (views.length === 0) views.push('mapel');
+    return views;
+  }, [workspace]);
+
+  const effectiveRoleView: PortalRoleMode = useMemo(() => {
+    if (requestedRoleView && availableRoleViews.includes(requestedRoleView)) {
+      return requestedRoleView;
+    }
+    return availableRoleViews[0] ?? 'admin';
+  }, [requestedRoleView, availableRoleViews]);
+
+  const roleMismatchNotice = useMemo(() => {
+    if (!workspace || !requestedRoleView) return null;
+    if (availableRoleViews.includes(requestedRoleView)) return null;
+    if (requestedRoleView === 'admin') {
+      return `Akun ${workspace.user.email} terdaftar bukan sebagai Admin Sekolah. Menampilkan ruang kerja sesuai hak akses Anda.`;
+    }
+    if (requestedRoleView === 'wali') {
+      return `Akun ${workspace.user.email} tidak memiliki penugasan Wali Kelas. Menampilkan ruang kerja sesuai hak akses Anda.`;
+    }
+    if (requestedRoleView === 'eskul') {
+      return `Akun ${workspace.user.email} belum ditugaskan sebagai Pembina Ekstrakurikuler. Menampilkan ruang kerja sesuai hak akses Anda.`;
+    }
+    return null;
+  }, [workspace, requestedRoleView, availableRoleViews]);
+
+  const navGroups = useMemo(() => {
+    if (!workspace) return [];
+    const { isAdmin } = workspace.currentMember;
+
+    if (effectiveRoleView === 'admin' && isAdmin) {
+      return [
+        {
+          category: 'Utama & Monitoring',
+          items: [
+            { id: 'overview' as TabKey, label: 'Ringkasan', icon: LayoutDashboard },
+            { id: 'progress' as TabKey, label: 'Progres Guru, Wali & Eskul', icon: BarChart3 },
+          ],
+        },
+        {
+          category: 'Penilaian Guru Mapel',
+          items: [
+            { id: 'cptp' as TabKey, label: '1. Elemen, CP & TP', icon: ListChecks },
+            { id: 'grades' as TabKey, label: '2. Input Nilai Rapor', icon: FileSpreadsheet },
+          ],
+        },
+        {
+          category: 'Tugas Wali Kelas',
+          items: [
+            { id: 'attendance' as TabKey, label: 'Absensi & Catatan Wali', icon: ClipboardList },
+          ],
+        },
+        {
+          category: 'Pembina Ekstrakurikuler',
+          items: [
+            { id: 'extracurriculars' as TabKey, label: 'Ekstrakurikuler', icon: Award },
+          ],
+        },
+        {
+          category: 'Leger & Cetak Rapor',
+          items: [
+            { id: 'ledger' as TabKey, label: 'Leger Nilai', icon: TableProperties },
+            { id: 'cover' as TabKey, label: 'Cetak Sampul Rapor', icon: BookMarked },
+            { id: 'print' as TabKey, label: 'Cetak Rapor A4', icon: Printer },
+          ],
+        },
+        {
+          category: 'Master Data & Sistem',
+          items: [
+            { id: 'classes' as TabKey, label: 'Data Kelas', icon: Layers },
+            { id: 'students' as TabKey, label: 'Data Murid', icon: Users },
+            { id: 'subjects' as TabKey, label: 'Mata Pelajaran', icon: BookOpen },
+            { id: 'teachers' as TabKey, label: 'Guru & Penugasan', icon: UserCog },
+            { id: 'backup' as TabKey, label: 'Backup & Restore', icon: DatabaseBackup },
+            { id: 'settings' as TabKey, label: 'Pengaturan Sekolah', icon: Settings },
+          ],
+        },
+      ];
+    }
+
+    if (effectiveRoleView === 'wali') {
+      return [
+        {
+          category: 'Utama',
+          items: [{ id: 'overview' as TabKey, label: 'Ringkasan', icon: LayoutDashboard }],
+        },
+        {
+          category: 'Pengelolaan Wali Kelas',
+          items: [
+            { id: 'classes' as TabKey, label: 'Data Kelas', icon: Layers },
+            { id: 'students' as TabKey, label: 'Data Murid', icon: Users },
+            { id: 'attendance' as TabKey, label: 'Absensi & Catatan Wali', icon: ClipboardList },
+          ],
+        },
+        {
+          category: 'Leger & Cetak Rapor',
+          items: [
+            { id: 'ledger' as TabKey, label: 'Leger Nilai', icon: TableProperties },
+            { id: 'cover' as TabKey, label: 'Cetak Sampul Rapor', icon: BookMarked },
+            { id: 'print' as TabKey, label: 'Cetak Rapor A4', icon: Printer },
+          ],
+        },
+      ];
+    }
+
+    if (effectiveRoleView === 'eskul') {
+      return [
+        {
+          category: 'Utama',
+          items: [{ id: 'overview' as TabKey, label: 'Ringkasan', icon: LayoutDashboard }],
+        },
+        {
+          category: 'Pembina Ekstrakurikuler',
+          items: [{ id: 'extracurriculars' as TabKey, label: 'Ekstrakurikuler', icon: Award }],
+        },
+      ];
+    }
+
+    return [
+      {
+        category: 'Utama',
+        items: [{ id: 'overview' as TabKey, label: 'Ringkasan', icon: LayoutDashboard }],
+      },
+      {
+        category: 'Penilaian Guru Mapel',
+        items: [
+          { id: 'cptp' as TabKey, label: '1. Elemen, CP & TP', icon: ListChecks },
+          { id: 'grades' as TabKey, label: '2. Input Nilai Rapor', icon: FileSpreadsheet },
+        ],
+      },
+    ];
+  }, [workspace, effectiveRoleView]);
+
+  const navItems = useMemo(() => navGroups.flatMap((group) => group.items), [navGroups]);
+
+  useEffect(() => {
+    if (navItems.length > 0 && !navItems.some((item) => item.id === activeTab)) {
+      setActiveTab('overview');
+    }
+  }, [navItems, activeTab]);
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+        <div className="text-sm font-medium text-slate-600">Memeriksa sesi masuk...</div>
+      </div>
+    );
+  }
+
+  if (!firebaseUser) {
+    return (
+      <AuthPortal
+        onGoogleLogin={handleGoogleLogin}
+        authLoading={authLoading}
+        authError={authError}
+      />
+    );
+  }
+
+  if (workspaceLoading && !workspace) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="bg-white border border-slate-200 rounded-xl p-8 max-w-md w-full space-y-4">
+          <div className="h-5 w-48 bg-slate-200 rounded animate-pulse" />
+          <div className="h-4 w-full bg-slate-100 rounded animate-pulse" />
+          <div className="h-4 w-3/4 bg-slate-100 rounded animate-pulse" />
+          <p className="text-xs text-slate-500 pt-2">
+            Menyiapkan ruang kerja sekolah dari PostgreSQL...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (workspaceError && !workspace) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="bg-white border border-slate-200 rounded-xl p-8 max-w-md w-full space-y-4">
+          <h2 className="text-lg font-bold text-slate-950">Gagal Memuat Data</h2>
+          <p className="text-sm text-red-700">{workspaceError}</p>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={loadWorkspace}
+              className="px-4 py-2 text-sm font-semibold text-white bg-blue-800 hover:bg-blue-900 rounded-lg"
+            >
+              Coba Lagi
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg"
+            >
+              Keluar
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!workspace || !workspace.schoolSettings) return null;
+
+  const activeNavGroup = navGroups.find((g) => g.items.some((i) => i.id === activeTab));
+  const activeNavLabel = navItems.find((i) => i.id === activeTab)?.label ?? 'E-Rapor';
+  const canPrintAny =
+    workspace.currentMember.isAdmin || workspace.currentMember.homeroomClassIds.length > 0;
+
+  const roleLabels: string[] = [];
+  if (workspace.currentMember.isAdmin) roleLabels.push('Admin');
+  if (workspace.currentMember.homeroomClassIds.length > 0) {
+    const names = workspace.classes
+      .filter((c) => workspace.currentMember.homeroomClassIds.includes(c.id))
+      .map((c) => c.name);
+    roleLabels.push(`Wali Kelas ${names.join(', ')}`);
+  }
+  if (workspace.currentMember.assignments.length > 0) {
+    roleLabels.push('Guru Mapel');
+  }
+  if (workspace.currentMember.coachedActivityIds.length > 0) {
+    roleLabels.push('Pembina Eskul');
+  }
+
+  const renderRoleSwitcher = () => {
+    if (availableRoleViews.length <= 1) return null;
+    const labelMap: Record<PortalRoleMode, string> = {
+      admin: 'Admin',
+      wali: 'Wali',
+      mapel: 'Mapel',
+      eskul: 'Eskul',
+    };
+    return (
+      <div className="space-y-1">
+        <span className="block text-[11px] font-semibold text-slate-500">
+          Mode Portal Aktif
+        </span>
+        <div
+          className={`grid gap-1 p-1 bg-slate-100 rounded-lg ${
+            availableRoleViews.length === 4
+              ? 'grid-cols-4'
+              : availableRoleViews.length === 3
+              ? 'grid-cols-3'
+              : 'grid-cols-2'
+          }`}
+        >
+          {availableRoleViews.map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => setRequestedRoleView(mode)}
+              className={`px-1.5 py-1 text-[11px] font-semibold rounded-md transition-colors ${
+                effectiveRoleView === mode
+                  ? 'bg-white text-blue-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {labelMap[mode]}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden print:h-auto print:overflow-visible bg-slate-50 flex">
+      {/* Desktop Sidebar */}
+      <aside className="no-print hidden lg:flex lg:flex-col lg:h-full w-64 bg-white border-r border-slate-200 shrink-0 overflow-y-auto overscroll-contain">
+        <div className="px-6 py-4 border-b border-slate-200 shrink-0 bg-white sticky top-0 z-10">
+          <span className="font-display text-lg font-bold tracking-tight text-slate-950 whitespace-nowrap">
+            E-Rapor Digital
+          </span>
+          <p className="text-xs text-slate-500 mt-1 truncate">
+            {workspace.schoolSettings.schoolName}
+          </p>
+        </div>
+
+        <nav className="flex-1 px-3 py-4 space-y-5">
+          {navGroups.map((group) => (
+            <div key={group.category} className="space-y-1">
+              <div className="px-3 pb-1 text-[11px] font-semibold text-slate-400">
+                {group.category}
+              </div>
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    className={`w-full flex items-center gap-3 px-3.5 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-blue-50 text-blue-900 font-semibold'
+                        : 'text-slate-600 hover:text-slate-950 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-800' : 'text-slate-400'}`} />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+
+        <div className="px-3.5 py-3 border-t border-slate-200 space-y-2.5 shrink-0">
+          {renderRoleSwitcher()}
+
+          <div className="text-xs">
+            <p className="font-semibold text-slate-900 truncate">
+              {workspace.currentMember.name || workspace.user.name}
+            </p>
+            <p className="text-slate-500 truncate">{workspace.user.email}</p>
+            {roleLabels.length > 0 && (
+              <p className="text-[11px] font-medium text-blue-800 mt-0.5 truncate">
+                {roleLabels.join(' · ')}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:text-red-700 hover:bg-red-50 border border-slate-200 rounded-lg transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Keluar Akun
+          </button>
+        </div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="no-print fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-slate-950/40"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-10 w-64 bg-white h-full flex flex-col border-r border-slate-200 overflow-y-auto overscroll-contain">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between shrink-0 bg-white sticky top-0 z-10">
+              <span className="font-display text-base font-bold text-slate-950">
+                E-Rapor Digital
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-1.5 text-slate-500 hover:text-slate-900"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <nav className="flex-1 px-3 py-4 space-y-5">
+              {navGroups.map((group) => (
+                <div key={group.category} className="space-y-1">
+                  <div className="px-3 pb-1 text-[11px] font-semibold text-slate-400">
+                    {group.category}
+                  </div>
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center gap-3 px-3.5 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-blue-50 text-blue-900 font-semibold'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-800' : 'text-slate-400'}`} />
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </nav>
+            <div className="px-3.5 py-3 border-t border-slate-200 space-y-2.5 shrink-0">
+              {renderRoleSwitcher()}
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-700 border border-slate-200 rounded-lg"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Keluar Akun
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <div className="flex-1 flex flex-col min-w-0 lg:h-full lg:overflow-hidden print:h-auto print:overflow-visible">
+        <header className="no-print shrink-0 bg-white border-b border-slate-200 px-4 sm:px-8 py-3.5 flex items-center justify-between gap-6">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 text-slate-600 hover:text-slate-950 rounded-lg hover:bg-slate-100"
+              aria-label="Buka menu navigasi"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="text-xs sm:text-sm text-slate-500 truncate">
+              <span>{workspace.schoolSettings.schoolName}</span>
+              {activeNavGroup && (
+                <>
+                  <span className="mx-2">/</span>
+                  <span>{activeNavGroup.category}</span>
+                </>
+              )}
+              <span className="mx-2">/</span>
+              <span className="font-semibold text-slate-900">{activeNavLabel}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <span className="hidden sm:inline text-xs text-slate-500">
+              Semester {workspace.schoolSettings.semester} · {workspace.schoolSettings.academicYear}
+            </span>
+            {canPrintAny && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('print')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Pratinjau Rapor
+              </button>
+            )}
+          </div>
+        </header>
+
+        <div
+          ref={mainScrollRef}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain print:overflow-visible print:h-auto"
+        >
+          <main className="p-4 sm:p-8 max-w-[1320px] w-full mx-auto">
+          {roleMismatchNotice && (
+            <div className="mb-5 p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs font-medium text-amber-900 flex items-center justify-between gap-3">
+              <span>{roleMismatchNotice}</span>
+              <button
+                type="button"
+                onClick={() => setRequestedRoleView(effectiveRoleView)}
+                className="text-xs font-semibold text-amber-950 hover:underline shrink-0"
+              >
+                Tutup
+              </button>
+            </div>
+          )}
+
+          {activeTab === 'overview' && (
+            <OverviewTab
+              activeRoleView={effectiveRoleView}
+              currentMember={workspace.currentMember}
+              schoolSettings={workspace.schoolSettings}
+              classes={workspace.classes}
+              students={workspace.students}
+              subjects={workspace.subjects}
+              grades={workspace.grades}
+              onNavigateTab={(tab) => setActiveTab(tab as TabKey)}
+              onOpenStudentReport={handleOpenStudentReport}
+            />
+          )}
+
+          {activeTab === 'progress' && workspace.currentMember.isAdmin && (
+            <AdminProgressTab
+              schoolSettings={workspace.schoolSettings}
+              members={workspace.members}
+              classes={workspace.classes}
+              subjects={workspace.subjects}
+              teachingAssignments={workspace.teachingAssignments}
+              students={workspace.students}
+              learningCompetencies={workspace.learningCompetencies}
+              learningObjectives={workspace.learningObjectives}
+              grades={workspace.grades}
+              extracurricularActivities={workspace.extracurricularActivities}
+              extracurriculars={workspace.extracurriculars}
+              onNavigateTab={(tab) => setActiveTab(tab as TabKey)}
+            />
+          )}
+
+          {activeTab === 'grades' && (
+            <GradeInputTab
+              currentMember={workspace.currentMember}
+              classes={workspace.classes}
+              students={workspace.students}
+              subjects={workspace.subjects}
+              learningCompetencies={workspace.learningCompetencies}
+              learningObjectives={workspace.learningObjectives}
+              grades={workspace.grades}
+              onSaveGrades={handleSaveGrades}
+              onOpenCpTp={handleOpenCpTpForSubject}
+            />
+          )}
+
+          {activeTab === 'classes' && (
+            <ClassesTab
+              currentMember={workspace.currentMember}
+              majors={workspace.majors}
+              classes={workspace.classes}
+              members={workspace.members}
+              students={workspace.students}
+              onCreateMajor={handleCreateMajor}
+              onUpdateMajor={handleUpdateMajor}
+              onDeleteMajor={handleDeleteMajor}
+              onCreateClass={handleCreateClass}
+              onUpdateClass={handleUpdateClass}
+              onDeleteClass={handleDeleteClass}
+              onOpenStudents={() => setActiveTab('students')}
+            />
+          )}
+
+          {activeTab === 'students' && (
+            <StudentsTab
+              currentMember={workspace.currentMember}
+              classes={workspace.classes}
+              students={workspace.students}
+              onCreateStudent={handleCreateStudent}
+              onUpdateStudent={handleUpdateStudent}
+              onDeleteStudent={handleDeleteStudent}
+              onBatchImport={handleBatchImport}
+              onOpenStudentReport={handleOpenStudentReport}
+            />
+          )}
+
+          {activeTab === 'subjects' && (
+            <SubjectsTab
+              currentMember={workspace.currentMember}
+              subjects={workspace.subjects}
+              competencies={workspace.learningCompetencies}
+              objectives={workspace.learningObjectives}
+              onCreateSubject={handleCreateSubject}
+              onUpdateSubject={handleUpdateSubject}
+              onDeleteSubject={handleDeleteSubject}
+              onOpenCpTp={handleOpenCpTpForSubject}
+            />
+          )}
+
+          {activeTab === 'cptp' && (
+            <CpTpTab
+              currentMember={workspace.currentMember}
+              subjects={workspace.subjects}
+              competencies={workspace.learningCompetencies}
+              objectives={workspace.learningObjectives}
+              initialSubjectId={selectedCpTpSubjectId || undefined}
+              onCreateCp={handleCreateCp}
+              onUpdateCp={handleUpdateCp}
+              onDeleteCp={handleDeleteCp}
+              onCreateTp={handleCreateTp}
+              onUpdateTp={handleUpdateTp}
+              onDeleteTp={handleDeleteTp}
+              onSeedCpTp={handleSeedCpTp}
+              onClearSubjectCpTp={handleClearSubjectCpTp}
+              onOpenGrades={() => setActiveTab('grades')}
+            />
+          )}
+
+          {activeTab === 'attendance' && (
+            <AttendanceExtraTab
+              currentMember={workspace.currentMember}
+              classes={workspace.classes}
+              students={workspace.students}
+              extracurriculars={workspace.extracurriculars}
+              extracurricularActivities={workspace.extracurricularActivities}
+              members={workspace.members}
+              onSaveStudentMeta={handleUpdateStudent}
+              onOpenExtracurriculars={
+                workspace.currentMember.isAdmin ||
+                workspace.currentMember.coachedActivityIds.length > 0
+                  ? () => {
+                      if (
+                        !workspace.currentMember.isAdmin &&
+                        workspace.currentMember.coachedActivityIds.length > 0
+                      ) {
+                        setRequestedRoleView('eskul');
+                      }
+                      setActiveTab('extracurriculars');
+                    }
+                  : undefined
+              }
+            />
+          )}
+
+          {activeTab === 'extracurriculars' &&
+            (workspace.currentMember.isAdmin ||
+              workspace.currentMember.coachedActivityIds.length > 0) && (
+              <ExtracurricularTab
+                currentMember={workspace.currentMember}
+                members={workspace.members}
+                classes={workspace.classes}
+                students={workspace.students}
+                activities={workspace.extracurricularActivities}
+                extracurriculars={workspace.extracurriculars}
+                onCreateActivity={handleCreateActivity}
+                onUpdateActivity={handleUpdateActivity}
+                onDeleteActivity={handleDeleteActivity}
+                onSaveActivityEntries={handleSaveActivityEntries}
+              />
+            )}
+
+          {activeTab === 'ledger' && (
+            <LedgerTab
+              currentMember={workspace.currentMember}
+              schoolSettings={workspace.schoolSettings}
+              classes={workspace.classes}
+              students={workspace.students}
+              subjects={workspace.subjects}
+              grades={workspace.grades}
+              onOpenStudentReport={handleOpenStudentReport}
+            />
+          )}
+
+          {activeTab === 'cover' && (
+            <CoverPrintTab
+              currentMember={workspace.currentMember}
+              schoolSettings={workspace.schoolSettings}
+              classes={workspace.classes}
+              members={workspace.members}
+              students={workspace.students}
+              selectedStudentId={selectedPrintStudentId}
+              onSelectStudentId={setSelectedPrintStudentId}
+              onSaveSettings={workspace.currentMember.isAdmin ? handleSaveSettings : undefined}
+            />
+          )}
+
+          {activeTab === 'print' && (
+            <PrintReportTab
+              currentMember={workspace.currentMember}
+              schoolSettings={workspace.schoolSettings}
+              classes={workspace.classes}
+              members={workspace.members}
+              students={workspace.students}
+              subjects={workspace.subjects}
+              grades={workspace.grades}
+              extracurriculars={workspace.extracurriculars}
+              selectedStudentId={selectedPrintStudentId}
+              onSelectStudentId={setSelectedPrintStudentId}
+              onTogglePublish={(st) =>
+                handleUpdateStudent(st.id, { isPublished: !st.isPublished })
+              }
+            />
+          )}
+
+          {activeTab === 'teachers' && workspace.currentMember.isAdmin && (
+            <TeachersTab
+              currentMember={workspace.currentMember}
+              members={workspace.members}
+              majors={workspace.majors}
+              classes={workspace.classes}
+              subjects={workspace.subjects}
+              assignments={workspace.teachingAssignments}
+              extracurricularActivities={workspace.extracurricularActivities}
+              onSaveMember={handleSaveMember}
+              onDeleteMember={handleDeleteMember}
+              onCreateClass={handleCreateClass}
+            />
+          )}
+
+          {activeTab === 'backup' && workspace.currentMember.isAdmin && (
+            <BackupTab
+              schoolSettings={workspace.schoolSettings}
+              students={workspace.students}
+              subjects={workspace.subjects}
+              learningCompetencies={workspace.learningCompetencies}
+              learningObjectives={workspace.learningObjectives}
+              grades={workspace.grades}
+              extracurriculars={workspace.extracurriculars}
+              semesterBackups={workspace.semesterBackups ?? []}
+              onDownloadBackup={handleDownloadBackup}
+              onRestoreBackup={handleRestoreBackup}
+              onSaveSemesterArchive={handleSaveSemesterArchive}
+              onDownloadSemesterArchive={handleDownloadSemesterArchive}
+              onRestoreSemesterArchive={handleRestoreSemesterArchive}
+              onDeleteSemesterArchive={handleDeleteSemesterArchive}
+              onTransitionSemester={handleTransitionSemester}
+              onOpenSettings={() => setActiveTab('settings')}
+            />
+          )}
+
+          {activeTab === 'settings' && workspace.currentMember.isAdmin && (
+            <SettingsTab
+              schoolSettings={workspace.schoolSettings}
+              onSaveSettings={handleSaveSettings}
+              onOpenBackup={() => setActiveTab('backup')}
+            />
+          )}
+          </main>
+        </div>
+      </div>
+    </div>
+  );
+}

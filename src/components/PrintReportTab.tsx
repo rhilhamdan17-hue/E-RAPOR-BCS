@@ -1,0 +1,234 @@
+import React, { useMemo, useState } from 'react';
+import { Download, Eye, EyeOff, Printer } from 'lucide-react';
+import {
+  CurrentMember,
+  Extracurricular,
+  Grade,
+  SchoolClass,
+  SchoolMember,
+  SchoolSettings,
+  Student,
+  Subject,
+} from '../types/rapor';
+import { RaporDocumentView } from './RaporDocumentView';
+import { exportRaporToPdf, printOrFallbackPdf } from '../utils/pdfExport';
+
+interface PrintReportTabProps {
+  currentMember: CurrentMember;
+  schoolSettings: SchoolSettings;
+  classes: SchoolClass[];
+  members: SchoolMember[];
+  students: Student[];
+  subjects: Subject[];
+  grades: Grade[];
+  extracurriculars: Extracurricular[];
+  selectedStudentId: number;
+  onSelectStudentId: (id: number) => void;
+  onTogglePublish: (student: Student) => Promise<void>;
+}
+
+export const PrintReportTab: React.FC<PrintReportTabProps> = ({
+  currentMember,
+  schoolSettings,
+  classes,
+  members,
+  students,
+  subjects,
+  grades,
+  extracurriculars,
+  selectedStudentId,
+  onSelectStudentId,
+  onTogglePublish,
+}) => {
+  const [exporting, setExporting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const printableStudents = useMemo(() => {
+    if (currentMember.isAdmin) return students;
+    return students.filter(
+      (s) =>
+        s.classId !== null &&
+        s.classId !== undefined &&
+        currentMember.homeroomClassIds.includes(s.classId)
+    );
+  }, [students, currentMember]);
+
+  const activeStudent =
+    printableStudents.find((s) => s.id === selectedStudentId) ??
+    printableStudents[0] ??
+    null;
+
+  if (!activeStudent) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-600">
+        Belum ada rapor peserta didik pada kelas yang Anda ampu sebagai Wali Kelas.
+      </div>
+    );
+  }
+
+  const studentClass = classes.find((c) => c.id === activeStudent.classId);
+  const homeroomMember = studentClass?.homeroomMemberId
+    ? members.find((m) => m.id === studentClass.homeroomMemberId)
+    : undefined;
+
+  const effectiveSettings: SchoolSettings = {
+    ...schoolSettings,
+    phase: studentClass?.phase || '',
+    majorName: studentClass?.major || '',
+    homeroomTeacherName:
+      homeroomMember?.name || schoolSettings.homeroomTeacherName,
+    homeroomTeacherNip:
+      homeroomMember?.nip || schoolSettings.homeroomTeacherNip,
+    homeroomSignatureUrl:
+      homeroomMember?.signatureUrl || schoolSettings.homeroomSignatureUrl,
+  };
+
+  const handleSavePdf = async () => {
+    setExporting(true);
+    setNotice(null);
+    try {
+      const fileName = await exportRaporToPdf({
+        schoolSettings: effectiveSettings,
+        student: activeStudent,
+        subjects,
+        grades,
+        extracurriculars,
+      });
+      setNotice(`File PDF "${fileName}" berhasil dibuat dan diunduh.`);
+    } catch {
+      setNotice('Gagal membuat file PDF. Coba ulangi beberapa saat lagi.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handlePrint = async () => {
+    setExporting(true);
+    setNotice(null);
+    try {
+      const res = await printOrFallbackPdf(() =>
+        exportRaporToPdf({
+          schoolSettings: effectiveSettings,
+          student: activeStudent,
+          subjects,
+          grades,
+          extracurriculars,
+        })
+      );
+      if (res.mode === 'pdf') {
+        setNotice(
+          `Dialog cetak browser dibatasi oleh jendela pratinjau — file PDF "${res.fileName}" otomatis diunduh untuk dicetak.`
+        );
+      }
+    } catch {
+      setNotice('Gagal mencetak atau mengunduh PDF.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="no-print bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-4">
+            <div>
+              <label htmlFor="print-student-select" className="block text-xs font-semibold text-slate-600 mb-1">
+                Pilih Rapor Peserta Didik
+              </label>
+              <select
+                id="print-student-select"
+                value={activeStudent.id}
+                onChange={(e) => onSelectStudentId(Number(e.target.value))}
+                className="px-3.5 py-2 text-sm font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-800 min-w-[280px]"
+              >
+                {printableStudents.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    [{st.className}] {st.fullName} — NISN {st.nisn}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="pt-4 text-xs text-slate-600">
+              {effectiveSettings.majorName && (
+                <>
+                  Jurusan:{' '}
+                  <span className="font-semibold text-slate-900">
+                    {effectiveSettings.majorName}
+                  </span>{' '}
+                  ·{' '}
+                </>
+              )}
+              Wali Kelas:{' '}
+              <span className="font-medium text-slate-900">
+                {effectiveSettings.homeroomTeacherName}
+              </span>{' '}
+              · NISN:{' '}
+              <span className="font-mono font-semibold text-slate-900">
+                {activeStudent.nisn}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => onTogglePublish(activeStudent)}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold border rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                activeStudent.isPublished
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {activeStudent.isPublished ? (
+                <>
+                  <Eye className="w-3.5 h-3.5" />
+                  Terpublikasi di Portal
+                </>
+              ) : (
+                <>
+                  <EyeOff className="w-3.5 h-3.5" />
+                  Publikasikan ke Portal
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={handleSavePdf}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-800 hover:bg-blue-900 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {exporting ? 'Memproses...' : 'Simpan PDF (A4)'}
+            </button>
+
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={handlePrint}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-300 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Cetak
+            </button>
+          </div>
+        </div>
+
+        {notice && (
+          <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900">
+            {notice}
+          </div>
+        )}
+      </div>
+
+      <RaporDocumentView
+        schoolSettings={effectiveSettings}
+        student={activeStudent}
+        subjects={subjects}
+        grades={grades}
+        extracurriculars={extracurriculars}
+      />
+    </div>
+  );
+};

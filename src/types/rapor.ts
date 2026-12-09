@@ -1,0 +1,617 @@
+export interface SchoolSettings {
+  id: number;
+  userId: number;
+  schoolId?: number | null;
+  schoolName: string;
+  npsn: string;
+  address: string;
+  academicYear: string;
+  semester: 'Ganjil' | 'Genap' | string;
+  className: string;
+  phase: string;
+  principalName: string;
+  principalNip: string;
+  homeroomTeacherName: string;
+  homeroomTeacherNip: string;
+  reportCity: string;
+  reportDate: string;
+  schoolLogoUrl?: string;
+  principalSignatureUrl?: string;
+  homeroomSignatureUrl?: string;
+  coverSignCity?: string;
+  coverSignDate?: string;
+  coverSignerTitle?: string;
+  coverPrincipalName?: string;
+  coverPrincipalNip?: string;
+  coverPrincipalSignatureUrl?: string;
+  coverShowSignatureImage?: boolean;
+  majorName?: string;
+  portalEnabled: boolean;
+}
+
+export interface SchoolMajor {
+  id: number;
+  schoolId: number;
+  code: string;
+  name: string;
+  sortOrder: number;
+}
+
+export interface SchoolClass {
+  id: number;
+  schoolId: number;
+  name: string;
+  majorId?: number | null;
+  major?: string;
+  phase: string;
+  homeroomMemberId: number | null;
+  sortOrder: number;
+}
+
+export interface SchoolMember {
+  id: number;
+  schoolId: number;
+  userId: number | null;
+  email: string;
+  name: string;
+  nip: string;
+  signatureUrl?: string;
+  isAdmin: boolean;
+}
+
+export interface TeachingAssignment {
+  id?: number;
+  schoolId?: number;
+  memberId?: number;
+  subjectId: number;
+  classId: number;
+}
+
+export interface CurrentMember {
+  id: number;
+  email: string;
+  name: string;
+  nip: string;
+  signatureUrl?: string;
+  isAdmin: boolean;
+  homeroomClassIds: number[];
+  assignments: Array<{ subjectId: number; classId: number }>;
+  coachedActivityIds: number[];
+}
+
+export interface Student {
+  id: number;
+  userId: number;
+  schoolId?: number | null;
+  classId?: number | null;
+  nis: string;
+  nisn: string;
+  fullName: string;
+  gender: 'L' | 'P' | string;
+  birthPlace: string;
+  birthDate: string;
+  religion: string;
+  className: string;
+  parentName: string;
+  address: string;
+  sickDays: number;
+  permitDays: number;
+  absentDays: number;
+  homeroomNote: string;
+  promotionStatus: string;
+  accessCode: string;
+  isPublished: boolean;
+}
+
+export interface Subject {
+  id: number;
+  userId: number;
+  schoolId?: number | null;
+  code: string;
+  name: string;
+  category: string;
+  kktp: number;
+  teacherName: string;
+  sortOrder: number;
+  tpHighTemplate: string;
+  tpLowTemplate: string;
+}
+
+export interface LearningCompetency {
+  id: number;
+  schoolId: number;
+  subjectId: number;
+  element: string;
+  code: string;
+  phase: string;
+  description: string;
+  sortOrder: number;
+}
+
+export interface LearningObjective {
+  id: number;
+  schoolId: number;
+  subjectId: number;
+  competencyId: number;
+  code: string;
+  description: string;
+  sortOrder: number;
+}
+
+export interface Grade {
+  id?: number;
+  userId?: number;
+  schoolId?: number | null;
+  studentId: number;
+  subjectId: number;
+  formativeScore: number;
+  midtermScore: number;
+  finalExamScore: number;
+  finalScore: number;
+  predicate: 'A' | 'B' | 'C' | 'D' | string;
+  competencyAchieved: string;
+  competencyNeedsHelp: string;
+  tpScores?: string;
+  achievedTpIds?: string;
+  needsHelpTpIds?: string;
+}
+
+export interface ExtracurricularActivity {
+  id: number;
+  schoolId: number;
+  name: string;
+  coachMemberId: number | null;
+  description: string;
+  sortOrder: number;
+}
+
+export interface Extracurricular {
+  id?: number;
+  userId?: number;
+  schoolId?: number | null;
+  studentId: number;
+  activityId?: number | null;
+  activityName: string;
+  predicate: string;
+  description: string;
+}
+
+export interface SemesterBackupSummary {
+  id: number;
+  schoolId: number;
+  academicYear: string;
+  semester: string;
+  label: string;
+  studentsCount: number;
+  subjectsCount: number;
+  gradesCount: number;
+  extracurricularsCount: number;
+  createdByEmail: string;
+  createdAt: string;
+}
+
+export interface WorkspaceData {
+  user: {
+    email: string;
+    name: string;
+  };
+  currentMember: CurrentMember;
+  schoolSettings: SchoolSettings;
+  majors: SchoolMajor[];
+  classes: SchoolClass[];
+  members: SchoolMember[];
+  teachingAssignments: TeachingAssignment[];
+  students: Student[];
+  subjects: Subject[];
+  learningCompetencies: LearningCompetency[];
+  learningObjectives: LearningObjective[];
+  grades: Grade[];
+  extracurricularActivities: ExtracurricularActivity[];
+  extracurriculars: Extracurricular[];
+  semesterBackups?: SemesterBackupSummary[];
+}
+
+export interface PublicReportData {
+  schoolSettings: SchoolSettings;
+  student: Omit<Student, 'accessCode'>;
+  subjects: Subject[];
+  grades: Grade[];
+  extracurriculars: Extracurricular[];
+}
+
+export function computePredicate(score: number, _kktp = 75): 'A' | 'B' | 'C' | 'D' {
+  if (score >= 90) return 'A';
+  if (score >= 80) return 'B';
+  if (score >= 75) return 'C';
+  return 'D';
+}
+
+export function getScoreBandInfo(score: number): {
+  predicate: 'A' | 'B' | 'C' | 'D';
+  label: 'Sangat Baik' | 'Baik' | 'Cukup' | 'Perlu Bimbingan';
+} {
+  if (score >= 90) return { predicate: 'A', label: 'Sangat Baik' };
+  if (score >= 80) return { predicate: 'B', label: 'Baik' };
+  if (score >= 75) return { predicate: 'C', label: 'Cukup' };
+  return { predicate: 'D', label: 'Perlu Bimbingan' };
+}
+
+export function computeWeightedScore(formative: number, midterm: number, finalExam: number): number {
+  return Math.round(formative * 0.4 + midterm * 0.25 + finalExam * 0.35);
+}
+
+export function deriveTemplatesFromCpTp(
+  competencies: LearningCompetency[],
+  objectives: LearningObjective[],
+  fallbackHigh = '',
+  fallbackLow = ''
+): { tpHighTemplate: string; tpLowTemplate: string } {
+  if (objectives.length > 0) {
+    const joined = objectives
+      .map((tp) => tp.description.trim().replace(/\.$/, ''))
+      .filter(Boolean)
+      .join('; ');
+    return { tpHighTemplate: joined, tpLowTemplate: joined };
+  }
+
+  if (competencies.length > 0) {
+    const joined = competencies
+      .map((cp) => cp.description.trim().replace(/\.$/, ''))
+      .filter(Boolean)
+      .join('; ');
+    return { tpHighTemplate: joined, tpLowTemplate: joined };
+  }
+
+  return {
+    tpHighTemplate: fallbackHigh.trim(),
+    tpLowTemplate: fallbackLow.trim(),
+  };
+}
+
+export function generateCompetencyDescription(
+  studentName: string,
+  score: number,
+  subject: Subject
+): { achieved: string; needsHelp: string } {
+  const firstName = studentName.trim().split(' ')[0] || studentName;
+  const high =
+    subject.tpHighTemplate.trim() ||
+    `memahami konsep inti dan menerapkan materi ${subject.name} dengan baik`;
+  const low =
+    subject.tpLowTemplate.trim() ||
+    `menyelesaikan soal pemecahan masalah kompleks pada mata pelajaran ${subject.name}`;
+
+  if (score < 75) {
+    return {
+      achieved: `Mulai menunjukkan pemahaman dasar pada ${subject.name}, namun capaian belum tuntas (< 75).`,
+      needsHelp: `Perlu bimbingan dan pendampingan intensif dalam ${low}.`,
+    };
+  }
+  if (score <= 79) {
+    return {
+      achieved: `Menunjukkan penguasaan yang cukup dalam ${high}.`,
+      needsHelp: `Perlu penguatan dan latihan mandiri lebih lanjut dalam ${low}.`,
+    };
+  }
+  if (score <= 89) {
+    return {
+      achieved: `Menunjukkan penguasaan yang baik dalam ${high}.`,
+      needsHelp: `${firstName} perlu pengayaan pada materi lanjutan ${subject.name} untuk mencapai predikat sangat baik.`,
+    };
+  }
+  return {
+    achieved: `Menunjukkan penguasaan yang sangat baik dalam ${high}.`,
+    needsHelp: `${firstName} perlu mempertahankan prestasi dan melanjutkan pengayaan pada ${subject.name}.`,
+  };
+}
+
+export function composeTpCompetencyDescription(
+  studentName: string,
+  score: number,
+  subject: Subject,
+  achievedTpTexts: string[],
+  needsHelpTpTexts: string[]
+): { achieved: string; needsHelp: string } {
+  const cleanAchieved = achievedTpTexts.map((t) => t.trim().replace(/\.$/, '')).filter(Boolean);
+  const cleanNeeds = needsHelpTpTexts.map((t) => t.trim().replace(/\.$/, '')).filter(Boolean);
+  const firstName = studentName.trim().split(' ')[0] || studentName;
+
+  if (cleanAchieved.length === 0 && cleanNeeds.length === 0) {
+    return generateCompetencyDescription(studentName, score, subject);
+  }
+
+  const achieved =
+    cleanAchieved.length > 0
+      ? `Menunjukkan penguasaan ${score >= 90 ? 'sangat baik' : 'yang baik'} dalam ${cleanAchieved.join('; ')}.`
+      : `Mulai menunjukkan pemahaman dasar pada mata pelajaran ${subject.name}.`;
+
+  const needsHelp =
+    cleanNeeds.length > 0
+      ? `Perlu peningkatan dan pendampingan lebih lanjut dalam ${cleanNeeds.join('; ')}.`
+      : `${firstName} perlu mempertahankan konsistensi dan pengayaan pada materi lanjutan ${subject.name}.`;
+
+  return { achieved, needsHelp };
+}
+
+export function evaluateCpTpScores(
+  studentName: string,
+  subject: Subject,
+  competencies: LearningCompetency[],
+  objectives: LearningObjective[],
+  tpScores: Record<number, number | undefined>,
+  fallbackFinalScore: number
+): {
+  achievedTpIds: number[];
+  needsHelpTpIds: number[];
+  averageTpScore: number | null;
+  achieved: string;
+  needsHelp: string;
+} {
+  const threshold = subject.kktp || 75;
+
+  const scoredEntries = objectives
+    .map((tp) => {
+      const raw = tpScores[tp.id];
+      if (raw === undefined || raw === null || Number.isNaN(Number(raw))) return null;
+      return { tp, score: Math.max(0, Math.min(100, Number(raw))) };
+    })
+    .filter((x): x is { tp: LearningObjective; score: number } => x !== null);
+
+  if (scoredEntries.length === 0) {
+    const fallback = generateCompetencyDescription(studentName, fallbackFinalScore, subject);
+    return {
+      achievedTpIds: [],
+      needsHelpTpIds: [],
+      averageTpScore: null,
+      achieved: fallback.achieved,
+      needsHelp: fallback.needsHelp,
+    };
+  }
+
+  const achievedEntries = scoredEntries.filter((e) => e.score >= threshold);
+  const needsHelpEntries = scoredEntries.filter((e) => e.score < threshold);
+
+  const avg = Math.round(
+    scoredEntries.reduce((sum, e) => sum + e.score, 0) / scoredEntries.length
+  );
+
+  const formatTpWithCp = (tp: LearningObjective) =>
+    tp.description.trim().replace(/\.$/, '');
+
+  const achievedTexts = achievedEntries.map((e) => formatTpWithCp(e.tp));
+  const needsHelpTexts = needsHelpEntries.map((e) => formatTpWithCp(e.tp));
+  const firstName = studentName.trim().split(' ')[0] || studentName;
+
+  const achieved =
+    achievedTexts.length > 0
+      ? `Menunjukkan penguasaan ${avg >= 90 ? 'sangat baik' : 'yang baik'} dalam ${achievedTexts.join('; ')}.`
+      : `Seluruh tujuan pembelajaran pada mata pelajaran ${subject.name} masih di bawah KKTP (${threshold}) sehingga memerlukan penguatan dasar.`;
+
+  const needsHelp =
+    needsHelpTexts.length > 0
+      ? `Perlu bimbingan dan pendampingan lebih lanjut dalam ${needsHelpTexts.join('; ')}.`
+      : `${firstName} telah menuntaskan seluruh tujuan pembelajaran (≥ ${threshold}) dan perlu pengayaan pada materi lanjutan ${subject.name}.`;
+
+  return {
+    achievedTpIds: achievedEntries.map((e) => e.tp.id),
+    needsHelpTpIds: needsHelpEntries.map((e) => e.tp.id),
+    averageTpScore: avg,
+    achieved,
+    needsHelp,
+  };
+}
+
+export function buildDescriptionFromSingleScoreAndCpTp(
+  studentName: string,
+  score: number,
+  subject: Subject,
+  competencies: LearningCompetency[],
+  objectives: LearningObjective[],
+  selectedTpIds: number[] = [],
+  treatEmptySelectionAsNone = false
+): { achieved: string; needsHelp: string } {
+  const firstName = studentName.trim().split(' ')[0] || studentName;
+
+  if (objectives.length > 0) {
+    const cleanText = (tp: LearningObjective) => tp.description.trim().replace(/\.$/, '');
+    const allTpTexts = objectives.map(cleanText).filter(Boolean);
+
+    if (treatEmptySelectionAsNone) {
+      const checkedObjectives = objectives.filter((tp) => selectedTpIds.includes(tp.id));
+      const uncheckedObjectives = objectives.filter((tp) => !selectedTpIds.includes(tp.id));
+      const checkedTexts = checkedObjectives.map(cleanText).filter(Boolean);
+      const uncheckedTexts = uncheckedObjectives.map(cleanText).filter(Boolean);
+
+      if (checkedTexts.length === 0) {
+        return {
+          achieved: `Mulai menunjukkan pemahaman dasar pada ${subject.name}, namun capaian tujuan pembelajaran belum tuntas sehingga perlu bimbingan.`,
+          needsHelp: `Perlu bimbingan dan pendampingan intensif dalam ${allTpTexts.join('; ')}.`,
+        };
+      }
+
+      if (score < 75) {
+        return {
+          achieved: `Mulai menunjukkan pemahaman dasar pada ${subject.name}, namun capaian belum tuntas (< 75).`,
+          needsHelp: `Perlu bimbingan dan pendampingan intensif dalam ${allTpTexts.join('; ')}.`,
+        };
+      }
+
+      const achievedJoined = checkedTexts.join('; ');
+      const partialNeedsHelp =
+        uncheckedTexts.length > 0
+          ? `Perlu bimbingan dan pendampingan lebih lanjut dalam ${uncheckedTexts.join('; ')}.`
+          : null;
+
+      if (score <= 79) {
+        return {
+          achieved: `Menunjukkan penguasaan yang cukup dalam ${achievedJoined}.`,
+          needsHelp:
+            partialNeedsHelp ??
+            `Perlu penguatan dan latihan mandiri lebih lanjut dalam ${achievedJoined}.`,
+        };
+      }
+
+      if (score <= 89) {
+        return {
+          achieved: `Menunjukkan penguasaan yang baik dalam ${achievedJoined}.`,
+          needsHelp:
+            partialNeedsHelp ??
+            `${firstName} perlu pengayaan pada materi lanjutan ${subject.name} untuk mencapai predikat sangat baik.`,
+        };
+      }
+
+      return {
+        achieved: `Menunjukkan penguasaan yang sangat baik dalam ${achievedJoined}.`,
+        needsHelp:
+          partialNeedsHelp ??
+          `${firstName} perlu mempertahankan prestasi dan melanjutkan pengayaan pada ${subject.name}.`,
+      };
+    }
+
+    const chosenObjectives =
+      selectedTpIds.length > 0
+        ? objectives.filter((tp) => selectedTpIds.includes(tp.id))
+        : objectives;
+    const targetObjectives = chosenObjectives.length > 0 ? chosenObjectives : objectives;
+    const joinedMateri = targetObjectives.map(cleanText).filter(Boolean).join('; ');
+
+    if (score < 75) {
+      return {
+        achieved: `Mulai menunjukkan pemahaman dasar pada ${subject.name}, namun capaian belum tuntas (< 75).`,
+        needsHelp: `Perlu bimbingan dan pendampingan intensif dalam ${joinedMateri}.`,
+      };
+    }
+    if (score <= 79) {
+      return {
+        achieved: `Menunjukkan penguasaan yang cukup dalam ${joinedMateri}.`,
+        needsHelp: `Perlu penguatan dan latihan mandiri lebih lanjut dalam ${joinedMateri}.`,
+      };
+    }
+    if (score <= 89) {
+      return {
+        achieved: `Menunjukkan penguasaan yang baik dalam ${joinedMateri}.`,
+        needsHelp: `${firstName} perlu pengayaan pada materi lanjutan ${subject.name} untuk mencapai predikat sangat baik.`,
+      };
+    }
+    return {
+      achieved: `Menunjukkan penguasaan yang sangat baik dalam ${joinedMateri}.`,
+      needsHelp: `${firstName} perlu mempertahankan prestasi dan melanjutkan pengayaan pada ${subject.name}.`,
+    };
+  }
+
+  if (competencies.length > 0) {
+    const joinedMateri = competencies
+      .map((cp) => cp.description.trim().replace(/\.$/, ''))
+      .filter(Boolean)
+      .join('; ');
+
+    if (score < 75) {
+      return {
+        achieved: `Mulai menunjukkan pemahaman dasar pada ${subject.name}, namun capaian belum tuntas (< 75).`,
+        needsHelp: `Perlu bimbingan dan pendampingan intensif dalam ${joinedMateri}.`,
+      };
+    }
+    if (score <= 79) {
+      return {
+        achieved: `Menunjukkan penguasaan yang cukup dalam ${joinedMateri}.`,
+        needsHelp: `Perlu penguatan dan latihan mandiri lebih lanjut dalam ${joinedMateri}.`,
+      };
+    }
+    if (score <= 89) {
+      return {
+        achieved: `Menunjukkan penguasaan yang baik dalam ${joinedMateri}.`,
+        needsHelp: `${firstName} perlu pengayaan pada materi lanjutan ${subject.name} untuk mencapai predikat sangat baik.`,
+      };
+    }
+    return {
+      achieved: `Menunjukkan penguasaan yang sangat baik dalam ${joinedMateri}.`,
+      needsHelp: `${firstName} perlu mempertahankan prestasi dan melanjutkan pengayaan pada ${subject.name}.`,
+    };
+  }
+
+  return generateCompetencyDescription(studentName, score, subject);
+}
+
+export function normalizeSafeImageUrl(rawUrl?: string | null): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    if (host.includes('drive.google.com') || host.includes('docs.google.com')) {
+      const pathMatch = parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+      const idParam = parsed.searchParams.get('id');
+      const fileId = pathMatch?.[1] || (idParam && /^[a-zA-Z0-9_-]+$/.test(idParam) ? idParam : null);
+      if (fileId && /^[a-zA-Z0-9_-]{10,80}$/.test(fileId)) {
+        return `/api/drive-image/${fileId}`;
+      }
+    }
+
+    if (host === 'lh3.googleusercontent.com') {
+      const dMatch = parsed.pathname.match(/^\/d\/([a-zA-Z0-9_-]+)/);
+      if (dMatch?.[1] && /^[a-zA-Z0-9_-]{10,80}$/.test(dMatch[1])) {
+        return `/api/drive-image/${dMatch[1]}`;
+      }
+    }
+
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function formatIndonesianBirthDate(dateStr: string): string {
+  if (!dateStr) return '-';
+  const parsed = new Date(dateStr);
+  if (Number.isNaN(parsed.getTime())) return dateStr;
+  return parsed.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
+export const SUBJECT_CATEGORIES = [
+  'Kelompok A (Umum)',
+  'Kelompok B (Konsentrasi Keahlian)',
+  'Muatan Lokal',
+] as const;
+
+export function normalizeSubjectCategory(category?: string | null): string {
+  const trimmed = (category ?? '').trim();
+  if (!trimmed) return 'Kelompok A (Umum)';
+  const lower = trimmed.toLowerCase();
+  if (
+    lower === 'kelompok b (pilihan)' ||
+    lower === 'kelompok b pilihan' ||
+    lower === 'kelompok b (kejuruan)' ||
+    lower === 'kelompok b (konsentrasi keahlian)' ||
+    lower === 'kelompok b konsentrasi keahlian'
+  ) {
+    return 'Kelompok B (Konsentrasi Keahlian)';
+  }
+  return trimmed;
+}
+
+export function sortSubjectCategories(categories: string[]): string[] {
+  const rank = (cat: string): number => {
+    const lower = cat.toLowerCase();
+    if (lower.includes('kelompok a') || lower.includes('umum')) return 1;
+    if (lower.includes('konsentrasi keahlian') || lower.includes('kejuruan')) return 2;
+    if (lower.includes('kelompok b')) return 3;
+    if (lower.includes('muatan lokal') || lower.includes('mulok')) return 4;
+    return 5;
+  };
+  return [...categories].sort((a, b) => {
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra !== rb) return ra - rb;
+    return a.localeCompare(b, 'id');
+  });
+}
