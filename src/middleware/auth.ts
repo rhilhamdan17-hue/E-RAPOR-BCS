@@ -1,10 +1,9 @@
 import { Request, Response, NextFunction } from 'express';
-import { DecodedIdToken } from 'firebase-admin/auth';
-import { adminAuth } from '../lib/firebase-admin.ts';
+import { adminAuth, DecodedFirebaseToken } from '../lib/firebase-admin.ts';
 import { getOrCreateUserContext, MemberContext } from '../db/repository.ts';
 
 export interface AuthRequest extends Request {
-  user?: DecodedIdToken;
+  user?: DecodedFirebaseToken;
   ctx?: MemberContext;
 }
 
@@ -19,7 +18,7 @@ export const requireAuth = async (
   }
 
   const token = authHeader.split('Bearer ')[1];
-  let decodedToken: DecodedIdToken;
+  let decodedToken: DecodedFirebaseToken;
   try {
     decodedToken = await adminAuth.verifyIdToken(token);
   } catch (error) {
