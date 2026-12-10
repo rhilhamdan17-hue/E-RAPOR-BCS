@@ -49,11 +49,8 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-async function startServer() {
-  const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
-
-  app.use(express.json({ limit: '10mb' }));
+export const app = express();
+app.use(express.json({ limit: '10mb' }));
 
   // Public read-only student/parent report lookup (NISN only)
   app.post('/api/public/rapor-lookup', async (req, res) => {
@@ -950,6 +947,9 @@ async function startServer() {
     }
   });
 
+async function startServer() {
+  const PORT = Number(process.env.PORT) || 3000;
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -969,4 +969,8 @@ async function startServer() {
   });
 }
 
-startServer();
+if (!process.env.VERCEL) {
+  startServer();
+}
+
+export default app;
