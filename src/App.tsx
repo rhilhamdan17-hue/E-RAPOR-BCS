@@ -107,10 +107,11 @@ export default function App() {
         try {
           data = JSON.parse(rawText) as Record<string, unknown>;
         } catch {
+          const snippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 120);
           throw new Error(
             res.ok
               ? 'Respon server tidak valid.'
-              : `Server bermasalah (HTTP ${res.status}). Periksa koneksi database atau konfigurasi backend.`
+              : `Server bermasalah (HTTP ${res.status}): ${snippet || 'Respons kosong'}`
           );
         }
       }
