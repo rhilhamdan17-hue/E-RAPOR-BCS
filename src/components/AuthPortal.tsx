@@ -56,12 +56,21 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ nisn: nisn.trim() }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setLookupError(data.error || 'Rapor tidak ditemukan.');
+      const rawText = await res.text();
+      let data: Record<string, unknown> = {};
+      try {
+        data = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+      } catch {
+        setLookupError('Server sedang bermasalah. Coba beberapa saat lagi.');
         return;
       }
-      setPublicReport(data);
+      if (!res.ok) {
+        setLookupError(
+          typeof data.error === 'string' ? data.error : 'Rapor tidak ditemukan.'
+        );
+        return;
+      }
+      setPublicReport(data as unknown as PublicReportData);
     } catch {
       setLookupError('Gagal terhubung ke server. Coba beberapa saat lagi.');
     } finally {

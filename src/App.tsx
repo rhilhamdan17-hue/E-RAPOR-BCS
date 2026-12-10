@@ -101,9 +101,23 @@ export default function App() {
           ...(options.headers || {}),
         },
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: Record<string, unknown> = {};
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          throw new Error(
+            res.ok
+              ? 'Respon server tidak valid.'
+              : `Server bermasalah (HTTP ${res.status}). Periksa koneksi database atau konfigurasi backend.`
+          );
+        }
+      }
       if (!res.ok) {
-        throw new Error(data.error || 'Permintaan ke server gagal.');
+        throw new Error(
+          typeof data.error === 'string' ? data.error : 'Permintaan ke server gagal.'
+        );
       }
       return data as T;
     },

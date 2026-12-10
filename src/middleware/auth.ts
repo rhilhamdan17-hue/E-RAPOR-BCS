@@ -19,9 +19,17 @@ export const requireAuth = async (
   }
 
   const token = authHeader.split('Bearer ')[1];
+  let decodedToken: DecodedIdToken;
   try {
-    const decodedToken = await adminAuth.verifyIdToken(token);
-    req.user = decodedToken;
+    decodedToken = await adminAuth.verifyIdToken(token);
+  } catch (error) {
+    console.error('Error verifying Firebase ID token:', error);
+    return res.status(401).json({ error: 'Autentikasi gagal atau sesi telah berakhir.' });
+  }
+
+  req.user = decodedToken;
+
+  try {
     const ctx = await getOrCreateUserContext(
       decodedToken.uid,
       decodedToken.email || '',
@@ -30,7 +38,7 @@ export const requireAuth = async (
     req.ctx = ctx;
     next();
   } catch (error) {
-    console.error('Error verifying Firebase ID token:', error);
-    return res.status(401).json({ error: 'Autentikasi gagal atau sesi telah berakhir.' });
+    console.error('Error loading member context from database:', error);
+    return res.status(500).json({ error: 'Gagal memuat data akun dari database.' });
   }
 };
