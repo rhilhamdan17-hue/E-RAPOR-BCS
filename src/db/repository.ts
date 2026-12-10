@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, or } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   classes,
@@ -768,9 +768,9 @@ export async function getWorkspaceData(ctx: MemberContext) {
       }
     }
 
-    // Auto-seed master extracurricular activities for existing schools if none exist yet
+    // Auto-seed master extracurricular activities only for legacy schools that already have students/extras
     let activityRows = rawActivityRows;
-    if (activityRows.length === 0) {
+    if (activityRows.length === 0 && (extraRows.length > 0 || studentRows.length > 0)) {
       const adminMember = memberRows.find((m) => m.isAdmin) ?? memberRows[0];
       const existingNames = [
         ...new Set(extraRows.map((e) => e.activityName.trim()).filter(Boolean)),
@@ -3621,5 +3621,159 @@ export async function startNewAcademicSemester(
   } catch (error) {
     console.error('Failed to startNewAcademicSemester:', error);
     throw new Error('Gagal memproses pergantian semester baru.', { cause: error });
+  }
+}
+
+export async function clearSchoolWorkspaceData(
+  ctx: MemberContext,
+  options: {
+    archiveBeforeClear?: boolean;
+    archiveLabel?: string;
+    clearStudentsAndGrades?: boolean;
+    clearSubjectsAndCpTp?: boolean;
+    clearClassesAndStructure?: boolean;
+    clearNonAdminTeachers?: boolean;
+  }
+) {
+  if (!ctx.member.isAdmin) {
+    throw new Error('Hanya Admin Sekolah yang dapat mengosongkan data aplikasi.');
+  }
+
+  const clearStudentsAndGrades = Boolean(options.clearStudentsAndGrades);
+  const clearSubjectsAndCpTp = Boolean(options.clearSubjectsAndCpTp);
+  const clearClassesAndStructure = Boolean(options.clearClassesAndStructure);
+  const clearNonAdminTeachers = Boolean(options.clearNonAdminTeachers);
+
+  if (
+    !clearStudentsAndGrades &&
+    !clearSubjectsAndCpTp &&
+    !clearClassesAndStructure &&
+    !clearNonAdminTeachers
+  ) {
+    throw new Error('Pilih minimal satu kelompok data yang ingin dikosongkan.');
+  }
+
+  try {
+    let archiveId: number | null = null;
+    if (options.archiveBeforeClear) {
+      const archive = await createSemesterBackupArchive(ctx, {
+        label:
+          options.archiveLabel?.trim() ||
+          `Arsip Sebelum Kosongkan Data (${new Date().toLocaleDateString('id-ID')})`,
+      });
+      archiveId = archive.id;
+    }
+
+    const summary = await db.transaction(async (tx) => {
+      let deletedStudents = 0;
+      let deletedGrades = 0;
+      let deletedExtras = 0;
+      let deletedSubjects = 0;
+      let deletedClasses = 0;
+      let deletedMajors = 0;
+      let deletedActivities = 0;
+      let deletedMembers = 0;
+
+      if (clearStudentsAndGrades) {
+        const gRows = await tx
+          .delete(grades)
+          .where(eq(grades.schoolId, ctx.schoolId))
+          .returning({ id: grades.id });
+        deletedGrades = gRows.length;
+
+        const exRows = await tx
+          .delete(extracurriculars)
+          .where(eq(extracurriculars.schoolId, ctx.schoolId))
+          .returning({ id: extracurriculars.id });
+        deletedExtras = exRows.length;
+
+        const stRows = await tx
+          .delete(students)
+          .where(eq(students.schoolId, ctx.schoolId))
+          .returning({ id: students.id });
+        deletedStudents = stRows.length;
+      }
+
+      if (clearSubjectsAndCpTp) {
+        await tx
+          .delete(teachingAssignments)
+          .where(eq(teachingAssignments.schoolId, ctx.schoolId));
+        await tx
+          .delete(learningObjectives)
+          .where(eq(learningObjectives.schoolId, ctx.schoolId));
+        await tx
+          .delete(learningCompetencies)
+          .where(eq(learningCompetencies.schoolId, ctx.schoolId));
+        const subRows = await tx
+          .delete(subjects)
+          .where(eq(subjects.schoolId, ctx.schoolId))
+          .returning({ id: subjects.id });
+        deletedSubjects = subRows.length;
+      }
+
+      if (clearClassesAndStructure) {
+        if (!clearSubjectsAndCpTp) {
+          await tx
+            .delete(teachingAssignments)
+            .where(eq(teachingAssignments.schoolId, ctx.schoolId));
+        }
+        const clsRows = await tx
+          .delete(classes)
+          .where(eq(classes.schoolId, ctx.schoolId))
+          .returning({ id: classes.id });
+        deletedClasses = clsRows.length;
+
+        const majRows = await tx
+          .delete(schoolMajors)
+          .where(eq(schoolMajors.schoolId, ctx.schoolId))
+          .returning({ id: schoolMajors.id });
+        deletedMajors = majRows.length;
+
+        const actRows = await tx
+          .delete(extracurricularActivities)
+          .where(eq(extracurricularActivities.schoolId, ctx.schoolId))
+          .returning({ id: extracurricularActivities.id });
+        deletedActivities = actRows.length;
+      }
+
+      if (clearNonAdminTeachers) {
+        await tx
+          .delete(teachingAssignments)
+          .where(
+            and(
+              eq(teachingAssignments.schoolId, ctx.schoolId),
+              ne(teachingAssignments.memberId, ctx.member.id)
+            )
+          );
+        const mRows = await tx
+          .delete(schoolMembers)
+          .where(
+            and(
+              eq(schoolMembers.schoolId, ctx.schoolId),
+              eq(schoolMembers.isAdmin, false),
+              ne(schoolMembers.id, ctx.member.id)
+            )
+          )
+          .returning({ id: schoolMembers.id });
+        deletedMembers = mRows.length;
+      }
+
+      return {
+        archiveId,
+        deletedStudents,
+        deletedGrades,
+        deletedExtras,
+        deletedSubjects,
+        deletedClasses,
+        deletedMajors,
+        deletedActivities,
+        deletedMembers,
+      };
+    });
+
+    return summary;
+  } catch (error) {
+    console.error('Failed to clearSchoolWorkspaceData:', error);
+    throw new Error('Gagal mengosongkan data aplikasi.', { cause: error });
   }
 }

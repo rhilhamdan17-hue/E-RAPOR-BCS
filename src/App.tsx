@@ -498,6 +498,33 @@ export default function App() {
     return res;
   };
 
+  const handleClearWorkspaceData = async (payload: {
+    archiveBeforeClear: boolean;
+    clearStudentsAndGrades: boolean;
+    clearSubjectsAndCpTp: boolean;
+    clearClassesAndStructure: boolean;
+    clearNonAdminTeachers: boolean;
+  }) => {
+    const res = await apiFetch<{
+      archiveId: number | null;
+      deletedStudents: number;
+      deletedGrades: number;
+      deletedExtras: number;
+      deletedSubjects: number;
+      deletedClasses: number;
+      deletedMajors: number;
+      deletedActivities: number;
+      deletedMembers: number;
+    }>('/api/workspace/clear', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    setSelectedPrintStudentId(0);
+    setSelectedCpTpSubjectId(0);
+    await loadWorkspace();
+    return res;
+  };
+
   const availableRoleViews = useMemo<PortalRoleMode[]>(() => {
     if (!workspace) return [];
     const views: PortalRoleMode[] = [];
@@ -1193,6 +1220,7 @@ export default function App() {
               onRestoreSemesterArchive={handleRestoreSemesterArchive}
               onDeleteSemesterArchive={handleDeleteSemesterArchive}
               onTransitionSemester={handleTransitionSemester}
+              onClearWorkspaceData={handleClearWorkspaceData}
               onOpenSettings={() => setActiveTab('settings')}
             />
           )}

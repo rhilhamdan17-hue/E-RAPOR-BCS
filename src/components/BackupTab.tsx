@@ -76,6 +76,23 @@ interface BackupTabProps {
     clearedSemesterEntries: boolean;
     clearedCpTp: boolean;
   }>;
+  onClearWorkspaceData: (payload: {
+    archiveBeforeClear: boolean;
+    clearStudentsAndGrades: boolean;
+    clearSubjectsAndCpTp: boolean;
+    clearClassesAndStructure: boolean;
+    clearNonAdminTeachers: boolean;
+  }) => Promise<{
+    archiveId: number | null;
+    deletedStudents: number;
+    deletedGrades: number;
+    deletedExtras: number;
+    deletedSubjects: number;
+    deletedClasses: number;
+    deletedMajors: number;
+    deletedActivities: number;
+    deletedMembers: number;
+  }>;
   onOpenSettings?: () => void;
 }
 
@@ -119,6 +136,7 @@ export const BackupTab: React.FC<BackupTabProps> = ({
   onRestoreSemesterArchive,
   onDeleteSemesterArchive,
   onTransitionSemester,
+  onClearWorkspaceData,
   onOpenSettings,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -147,6 +165,14 @@ export const BackupTab: React.FC<BackupTabProps> = ({
   const [clearCpTpOnTransition, setClearCpTpOnTransition] = useState(false);
   const [confirmTransition, setConfirmTransition] = useState(false);
   const [transitioning, setTransitioning] = useState(false);
+
+  const [clearStudentsAndGrades, setClearStudentsAndGrades] = useState(true);
+  const [clearSubjectsAndCpTp, setClearSubjectsAndCpTp] = useState(true);
+  const [clearClassesAndStructure, setClearClassesAndStructure] = useState(true);
+  const [clearNonAdminTeachers, setClearNonAdminTeachers] = useState(false);
+  const [archiveBeforeClear, setArchiveBeforeClear] = useState(true);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [clearingData, setClearingData] = useState(false);
 
   const triggerJsonDownload = (
     snapshot: BackupFileShape,
@@ -426,6 +452,60 @@ export const BackupTab: React.FC<BackupTabProps> = ({
       });
     } finally {
       setTransitioning(false);
+    }
+  };
+
+  const hasClearScopeSelected =
+    clearStudentsAndGrades ||
+    clearSubjectsAndCpTp ||
+    clearClassesAndStructure ||
+    clearNonAdminTeachers;
+
+  const handleClearWorkspace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!hasClearScopeSelected || !confirmClearAll) return;
+    setClearingData(true);
+    setFeedback(null);
+    try {
+      const res = await onClearWorkspaceData({
+        archiveBeforeClear,
+        clearStudentsAndGrades,
+        clearSubjectsAndCpTp,
+        clearClassesAndStructure,
+        clearNonAdminTeachers,
+      });
+      setConfirmClearAll(false);
+      const summaryParts: string[] = [];
+      if (clearStudentsAndGrades) {
+        summaryParts.push(
+          `${res.deletedStudents} murid & ${res.deletedGrades} nilai`
+        );
+      }
+      if (clearSubjectsAndCpTp) {
+        summaryParts.push(`${res.deletedSubjects} mapel beserta CP/TP`);
+      }
+      if (clearClassesAndStructure) {
+        summaryParts.push(
+          `${res.deletedClasses} kelas, ${res.deletedMajors} konsentrasi keahlian, & ${res.deletedActivities} eskul`
+        );
+      }
+      if (clearNonAdminTeachers) {
+        summaryParts.push(`${res.deletedMembers} guru non-admin`);
+      }
+      const archiveNote = res.archiveId
+        ? ' Arsip cadangan otomatis telah disimpan di daftar Section 3.'
+        : '';
+      setFeedback({
+        type: 'ok',
+        text: `Data berhasil dikosongkan (${summaryParts.join('; ')}).${archiveNote}`,
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mengosongkan data.',
+      });
+    } finally {
+      setClearingData(false);
     }
   };
 
@@ -915,6 +995,141 @@ export const BackupTab: React.FC<BackupTabProps> = ({
             {transitioning
               ? 'Memproses Pergantian Semester...'
               : 'Arsipkan Semester Ini & Aktifkan Semester Baru'}
+          </button>
+        </div>
+      </form>
+
+      {/* Bagian 5: Kosongkan Data Aplikasi */}
+      <form
+        onSubmit={handleClearWorkspace}
+        className="bg-white border border-red-200 rounded-xl p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <Trash2 className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
+            <div>
+              <h2 className="text-base font-bold text-slate-950">
+                5. Kosongkan Data Aplikasi (Reset ke Kondisi Kosong)
+              </h2>
+              <p className="text-xs text-slate-600 mt-1">
+                Gunakan fitur ini jika ingin membersihkan data bawaan/contoh atau memulai pengisian dari nol. Akun Admin aktif &amp; pengaturan identitas sekolah tetap dipertahankan agar Anda tetap bisa masuk.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const allChecked =
+                clearStudentsAndGrades &&
+                clearSubjectsAndCpTp &&
+                clearClassesAndStructure &&
+                clearNonAdminTeachers;
+              const nextVal = !allChecked;
+              setClearStudentsAndGrades(nextVal);
+              setClearSubjectsAndCpTp(nextVal);
+              setClearClassesAndStructure(nextVal);
+              setClearNonAdminTeachers(nextVal);
+            }}
+            className="text-xs font-semibold text-red-700 hover:underline shrink-0"
+          >
+            {clearStudentsAndGrades &&
+            clearSubjectsAndCpTp &&
+            clearClassesAndStructure &&
+            clearNonAdminTeachers
+              ? 'Batal Pilih Semua'
+              : 'Pilih Semua Data'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
+          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={clearStudentsAndGrades}
+              onChange={(e) => setClearStudentsAndGrades(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 text-red-700"
+            />
+            <span>
+              <strong className="block text-slate-950">Murid, Nilai &amp; Absensi</strong>
+              Menghapus seluruh daftar murid, nilai rapor, catatan wali kelas, absensi, dan nilai ekstrakurikuler.
+            </span>
+          </label>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={clearSubjectsAndCpTp}
+              onChange={(e) => setClearSubjectsAndCpTp(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 text-red-700"
+            />
+            <span>
+              <strong className="block text-slate-950">Mata Pelajaran, Elemen, CP &amp; TP</strong>
+              Menghapus seluruh daftar mata pelajaran beserta Capaian Pembelajaran dan Tujuan Pembelajaran.
+            </span>
+          </label>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={clearClassesAndStructure}
+              onChange={(e) => setClearClassesAndStructure(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 text-red-700"
+            />
+            <span>
+              <strong className="block text-slate-950">Kelas, Konsentrasi Keahlian &amp; Master Eskul</strong>
+              Menghapus daftar rombel kelas, konsentrasi keahlian, dan master kegiatan ekstrakurikuler.
+            </span>
+          </label>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={clearNonAdminTeachers}
+              onChange={(e) => setClearNonAdminTeachers(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 text-red-700"
+            />
+            <span>
+              <strong className="block text-slate-950">Daftar Guru Non-Admin &amp; Penugasan</strong>
+              Menghapus daftar guru mapel/wali/pembina non-admin serta penugasan mengajarnya (Admin tetap aman).
+            </span>
+          </label>
+        </div>
+
+        <div className="space-y-2.5 pt-2 border-t border-red-100">
+          <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={archiveBeforeClear}
+              onChange={(e) => setArchiveBeforeClear(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 text-blue-800"
+            />
+            <span>
+              Simpan arsip cadangan otomatis ke daftar Backup Server (Bagian 3) sebelum mengosongkan data agar tetap bisa dipulihkan kapan saja.
+            </span>
+          </label>
+
+          <label className="flex items-start gap-2 text-xs font-semibold text-red-900 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={confirmClearAll}
+              onChange={(e) => setConfirmClearAll(e.target.checked)}
+              className="mt-0.5 rounded border-red-300 text-red-700"
+            />
+            <span>
+              Saya mengerti seluruh kelompok data yang dicentang di atas akan dihapus hingga kosong.
+            </span>
+          </label>
+        </div>
+
+        <div className="pt-1 flex justify-end">
+          <button
+            type="submit"
+            disabled={!hasClearScopeSelected || !confirmClearAll || clearingData}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded-lg transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            {clearingData ? 'Mengosongkan Data...' : 'Kosongkan Data Sekarang'}
           </button>
         </div>
       </form>

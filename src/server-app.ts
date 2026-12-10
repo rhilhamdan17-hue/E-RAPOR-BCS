@@ -5,6 +5,7 @@ import { ensureDatabaseSchema } from './db/bootstrap.ts';
 import { createPool } from './db/index.ts';
 import {
   batchImportStudents,
+  clearSchoolWorkspaceData,
   clearSubjectCpTp,
   createExtracurricularActivity,
   createLearningCompetency,
@@ -990,6 +991,25 @@ app.post('/api/semester-transition', requireAuth, async (req: AuthRequest, res) 
     res.json(result);
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Gagal beralih ke semester baru.';
+    const status = msg.includes('Hanya Admin') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
+app.post('/api/workspace/clear', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const body = req.body ?? {};
+    const result = await clearSchoolWorkspaceData(req.ctx!, {
+      archiveBeforeClear: Boolean(body.archiveBeforeClear),
+      archiveLabel: typeof body.archiveLabel === 'string' ? body.archiveLabel : undefined,
+      clearStudentsAndGrades: Boolean(body.clearStudentsAndGrades),
+      clearSubjectsAndCpTp: Boolean(body.clearSubjectsAndCpTp),
+      clearClassesAndStructure: Boolean(body.clearClassesAndStructure),
+      clearNonAdminTeachers: Boolean(body.clearNonAdminTeachers),
+    });
+    res.json(result);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Gagal mengosongkan data aplikasi.';
     const status = msg.includes('Hanya Admin') ? 403 : 400;
     res.status(status).json({ error: msg });
   }
