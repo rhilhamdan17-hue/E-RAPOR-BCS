@@ -26,11 +26,45 @@ export interface BackupFileShape {
   exportedAt: string;
   data: {
     schoolSettings: Partial<SchoolSettings> | null;
+    members?: Array<{
+      id: number;
+      email: string;
+      name: string;
+      nip: string;
+      signatureUrl?: string;
+      isAdmin: boolean;
+    }>;
+    majors?: Array<{ id: number; code: string; name: string; sortOrder: number }>;
+    classes?: Array<{
+      id: number;
+      name: string;
+      major?: string;
+      phase: string;
+      sortOrder: number;
+      homeroomMemberId?: number | null;
+      homeroomMemberEmail?: string | null;
+    }>;
+    teachingAssignments?: Array<{
+      memberId: number;
+      memberEmail?: string;
+      subjectId: number;
+      subjectCode?: string;
+      classId: number;
+      className?: string;
+    }>;
     students: Student[];
     subjects: Subject[];
     learningCompetencies?: LearningCompetency[];
     learningObjectives?: LearningObjective[];
     grades: Grade[];
+    extracurricularActivities?: Array<{
+      id: number;
+      name: string;
+      coachMemberId: number | null;
+      coachMemberEmail?: string | null;
+      description: string;
+      sortOrder: number;
+    }>;
     extracurriculars: Extracurricular[];
   };
 }
@@ -50,6 +84,8 @@ interface BackupTabProps {
     subjectsCount: number;
     gradesCount: number;
     extracurricularsCount: number;
+    membersCount?: number;
+    classesCount?: number;
   }>;
   onSaveSemesterArchive: (label?: string) => Promise<void>;
   onDownloadSemesterArchive: (backupId: number) => Promise<{
@@ -62,6 +98,8 @@ interface BackupTabProps {
     subjectsCount: number;
     gradesCount: number;
     extracurricularsCount: number;
+    membersCount?: number;
+    classesCount?: number;
   }>;
   onDeleteSemesterArchive: (backupId: number) => Promise<void>;
   onTransitionSemester: (payload: {
@@ -356,7 +394,7 @@ export const BackupTab: React.FC<BackupTabProps> = ({
       if (fileInputRef.current) fileInputRef.current.value = '';
       setFeedback({
         type: 'ok',
-        text: `Pemulihan berhasil: ${summary.studentsCount} murid, ${summary.subjectsCount} mata pelajaran, ${summary.gradesCount} nilai, dan ${summary.extracurricularsCount} ekstrakurikuler dipulihkan ke PostgreSQL.`,
+        text: `Pemulihan lengkap berhasil: ${summary.membersCount ?? 0} akun guru/admin, ${summary.classesCount ?? 0} kelas, ${summary.studentsCount} murid, ${summary.subjectsCount} mata pelajaran, ${summary.gradesCount} nilai, dan ${summary.extracurricularsCount} ekstrakurikuler dipulihkan sama persis seperti cadangan.`,
       });
     } catch (err: unknown) {
       setFeedback({
@@ -392,7 +430,7 @@ export const BackupTab: React.FC<BackupTabProps> = ({
       setConfirmRestoreArchiveId(null);
       setFeedback({
         type: 'ok',
-        text: `Arsip ${item.academicYear} Semester ${item.semester} berhasil dipulihkan (${summary.studentsCount} murid, ${summary.gradesCount} entri nilai).`,
+        text: `Arsip ${item.academicYear} Semester ${item.semester} berhasil dipulihkan (${summary.membersCount ?? 0} akun guru/admin, ${summary.studentsCount} murid, ${summary.gradesCount} entri nilai).`,
       });
     } catch (err: unknown) {
       setFeedback({
@@ -603,7 +641,7 @@ export const BackupTab: React.FC<BackupTabProps> = ({
               1. Backup Semester Aktif ({schoolSettings.academicYear} · {schoolSettings.semester})
             </h2>
             <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-              Simpan arsip langsung ke database server per semester atau unduh file cadangan ke komputer/Google Drive sekolah.
+              Simpan arsip lengkap (identitas sekolah, akun guru/wali/pembina/admin, penugasan mengajar, kelas, jurusan, mapel, CP/TP, murid, nilai, &amp; eskul) langsung ke server atau unduh file JSON.
             </p>
           </div>
 
@@ -710,6 +748,19 @@ export const BackupTab: React.FC<BackupTabProps> = ({
                   </span>
                 </div>
                 <div>
+                  Akun Guru &amp; Admin:{' '}
+                  <span className="font-mono font-semibold text-slate-900">
+                    {parsedBackup.data.members?.length ?? 0} akun
+                  </span>
+                </div>
+                <div>
+                  Kelas / Jurusan:{' '}
+                  <span className="font-mono font-semibold text-slate-900">
+                    {parsedBackup.data.classes?.length ?? 0} /{' '}
+                    {parsedBackup.data.majors?.length ?? 0}
+                  </span>
+                </div>
+                <div>
                   Murid:{' '}
                   <span className="font-mono font-semibold text-slate-900">
                     {parsedBackup.data.students.length}
@@ -726,6 +777,13 @@ export const BackupTab: React.FC<BackupTabProps> = ({
                   <span className="font-mono font-semibold text-slate-900">
                     {parsedBackup.data.learningCompetencies?.length ?? 0} CP ·{' '}
                     {parsedBackup.data.learningObjectives?.length ?? 0} TP
+                  </span>
+                </div>
+                <div>
+                  Penugasan &amp; Eskul:{' '}
+                  <span className="font-mono font-semibold text-slate-900">
+                    {parsedBackup.data.teachingAssignments?.length ?? 0} tugas ·{' '}
+                    {parsedBackup.data.extracurricularActivities?.length ?? 0} eskul
                   </span>
                 </div>
               </div>

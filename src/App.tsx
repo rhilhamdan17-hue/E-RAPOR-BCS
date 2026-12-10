@@ -434,6 +434,8 @@ export default function App() {
       subjectsCount: number;
       gradesCount: number;
       extracurricularsCount: number;
+      membersCount?: number;
+      classesCount?: number;
     }>('/api/restore', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -464,6 +466,8 @@ export default function App() {
       subjectsCount: number;
       gradesCount: number;
       extracurricularsCount: number;
+      membersCount?: number;
+      classesCount?: number;
     }>(`/api/semester-backups/${backupId}/restore`, {
       method: 'POST',
     });

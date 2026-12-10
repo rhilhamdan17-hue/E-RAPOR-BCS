@@ -2761,10 +2761,35 @@ export interface BackupPayload {
       coverShowSignatureImage?: boolean;
       portalEnabled: boolean;
     } | null;
+    members?: Array<{
+      id: number;
+      email: string;
+      name: string;
+      nip: string;
+      signatureUrl?: string;
+      isAdmin: boolean;
+    }>;
     majors?: Array<{ id: number; code: string; name: string; sortOrder: number }>;
-    classes?: Array<{ id: number; name: string; major?: string; phase: string; sortOrder: number }>;
+    classes?: Array<{
+      id: number;
+      name: string;
+      major?: string;
+      phase: string;
+      sortOrder: number;
+      homeroomMemberId?: number | null;
+      homeroomMemberEmail?: string | null;
+    }>;
+    teachingAssignments?: Array<{
+      memberId: number;
+      memberEmail?: string;
+      subjectId: number;
+      subjectCode?: string;
+      classId: number;
+      className?: string;
+    }>;
     students: Array<{
       id: number;
+      classId?: number | null;
       nis: string;
       nisn: string;
       fullName: string;
@@ -2829,6 +2854,7 @@ export interface BackupPayload {
       id: number;
       name: string;
       coachMemberId: number | null;
+      coachMemberEmail?: string | null;
       description: string;
       sortOrder: number;
     }>;
@@ -2849,6 +2875,14 @@ export async function exportBackupSnapshot(ctx: MemberContext): Promise<BackupPa
   try {
     const workspace = await getWorkspaceData(ctx);
     const s = workspace.schoolSettings;
+
+    const memberEmailById = new Map(
+      workspace.members.map((m) => [m.id, m.email.trim().toLowerCase()])
+    );
+    const subjectCodeById = new Map(
+      workspace.subjects.map((sub) => [sub.id, sub.code.trim().toUpperCase()])
+    );
+    const classNameById = new Map(workspace.classes.map((cls) => [cls.id, cls.name.trim()]));
 
     return {
       version: 1,
@@ -2882,6 +2916,14 @@ export async function exportBackupSnapshot(ctx: MemberContext): Promise<BackupPa
               portalEnabled: s.portalEnabled,
             }
           : null,
+        members: workspace.members.map((m) => ({
+          id: m.id,
+          email: m.email.trim().toLowerCase(),
+          name: m.name,
+          nip: m.nip ?? '',
+          signatureUrl: m.signatureUrl ?? '',
+          isAdmin: Boolean(m.isAdmin),
+        })),
         majors: workspace.majors.map((m) => ({
           id: m.id,
           code: m.code,
@@ -2894,9 +2936,26 @@ export async function exportBackupSnapshot(ctx: MemberContext): Promise<BackupPa
           major: c.major ?? '',
           phase: c.phase,
           sortOrder: c.sortOrder,
+          homeroomMemberId: c.homeroomMemberId ?? null,
+          homeroomMemberEmail: c.homeroomMemberId
+            ? memberEmailById.get(c.homeroomMemberId) ?? null
+            : null,
         })),
+        teachingAssignments: workspace.teachingAssignments.map((a) => {
+          const memberId =
+            'memberId' in a && typeof a.memberId === 'number' ? a.memberId : ctx.member.id;
+          return {
+            memberId,
+            memberEmail: memberEmailById.get(memberId) ?? '',
+            subjectId: a.subjectId,
+            subjectCode: subjectCodeById.get(a.subjectId) ?? '',
+            classId: a.classId,
+            className: classNameById.get(a.classId) ?? '',
+          };
+        }),
         students: workspace.students.map((st) => ({
           id: st.id,
+          classId: st.classId ?? null,
           nis: st.nis,
           nisn: st.nisn,
           fullName: st.fullName,
@@ -2961,6 +3020,9 @@ export async function exportBackupSnapshot(ctx: MemberContext): Promise<BackupPa
           id: act.id,
           name: act.name,
           coachMemberId: act.coachMemberId,
+          coachMemberEmail: act.coachMemberId
+            ? memberEmailById.get(act.coachMemberId) ?? null
+            : null,
           description: act.description,
           sortOrder: act.sortOrder,
         })),
@@ -2988,17 +3050,26 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
       throw new Error('Format file backup tidak valid atau tidak didukung.');
     }
 
+    const hasMembers = Array.isArray(payload.data.members);
+    const hasMajors = Array.isArray(payload.data.majors);
+    const hasClasses = Array.isArray(payload.data.classes);
+    const hasAssignments = Array.isArray(payload.data.teachingAssignments);
+    const hasActivities = Array.isArray(payload.data.extracurricularActivities);
+
+    const rawMembers = hasMembers ? payload.data.members! : [];
+    const rawMajors = hasMajors ? payload.data.majors! : [];
+    const rawBackedClasses = hasClasses ? payload.data.classes! : [];
+    const rawAssignments = hasAssignments ? payload.data.teachingAssignments! : [];
     const rawStudents = Array.isArray(payload.data.students) ? payload.data.students : [];
     const rawSubjects = Array.isArray(payload.data.subjects) ? payload.data.subjects : [];
     const rawGrades = Array.isArray(payload.data.grades) ? payload.data.grades : [];
-    const rawActivities = Array.isArray(payload.data.extracurricularActivities)
-      ? payload.data.extracurricularActivities
-      : [];
+    const rawActivities = hasActivities ? payload.data.extracurricularActivities! : [];
     const rawExtras = Array.isArray(payload.data.extracurriculars)
       ? payload.data.extracurriculars
       : [];
 
     if (
+      rawMembers.length > 500 ||
       rawStudents.length > 1000 ||
       rawSubjects.length > 100 ||
       rawGrades.length > 20000 ||
@@ -3011,7 +3082,7 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
     const clampInt = (n: unknown) => Math.max(0, Math.round(Number(n) || 0));
 
     return await db.transaction(async (tx) => {
-      const [prevSubjects, prevAssignments, schoolMemberRows, existingActivityRows] =
+      const [prevSubjects, prevAssignments, existingMemberRows, existingActivityRows] =
         await Promise.all([
           tx
             .select({ id: subjects.id, code: subjects.code })
@@ -3026,7 +3097,7 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
             .from(teachingAssignments)
             .where(eq(teachingAssignments.schoolId, ctx.schoolId)),
           tx
-            .select({ id: schoolMembers.id })
+            .select()
             .from(schoolMembers)
             .where(eq(schoolMembers.schoolId, ctx.schoolId)),
           tx
@@ -3034,7 +3105,7 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
             .from(extracurricularActivities)
             .where(eq(extracurricularActivities.schoolId, ctx.schoolId)),
         ]);
-      const validMemberIdSet = new Set(schoolMemberRows.map((m) => m.id));
+
       const prevSubjectCodeById = new Map(prevSubjects.map((s) => [s.id, s.code.toUpperCase()]));
       const preservedAssignments = prevAssignments
         .map((a) => ({
@@ -3044,11 +3115,64 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
         }))
         .filter((a) => a.subjectCode);
 
+      // Preserve existing email -> userId links before wiping school_members
+      const userIdByEmail = new Map<string, number>();
+      existingMemberRows.forEach((m) => {
+        if (m.userId && m.email) {
+          userIdByEmail.set(m.email.trim().toLowerCase(), m.userId);
+        }
+      });
+      const currentAdminEmail = (ctx.user.email || ctx.member.email || '').trim().toLowerCase();
+      if (currentAdminEmail) {
+        userIdByEmail.set(currentAdminEmail, ctx.user.id);
+      }
+
+      if (hasMembers && rawMembers.length > 0) {
+        const backedEmails = [
+          ...new Set(
+            rawMembers
+              .map((m) => String(m?.email ?? '').trim().toLowerCase())
+              .filter(Boolean)
+          ),
+        ];
+        if (backedEmails.length > 0) {
+          const matchingUsers = await tx
+            .select({ id: users.id, email: users.email })
+            .from(users)
+            .where(inArray(users.email, backedEmails));
+          matchingUsers.forEach((u) => {
+            if (u.email) {
+              userIdByEmail.set(u.email.trim().toLowerCase(), u.id);
+            }
+          });
+        }
+      }
+
+      // Clear school tables cleanly in dependency order
       await tx.delete(extracurriculars).where(eq(extracurriculars.schoolId, ctx.schoolId));
       await tx.delete(grades).where(eq(grades.schoolId, ctx.schoolId));
+      await tx.delete(teachingAssignments).where(eq(teachingAssignments.schoolId, ctx.schoolId));
+      await tx.delete(learningObjectives).where(eq(learningObjectives.schoolId, ctx.schoolId));
+      await tx.delete(learningCompetencies).where(eq(learningCompetencies.schoolId, ctx.schoolId));
       await tx.delete(students).where(eq(students.schoolId, ctx.schoolId));
       await tx.delete(subjects).where(eq(subjects.schoolId, ctx.schoolId));
 
+      if (hasActivities) {
+        await tx
+          .delete(extracurricularActivities)
+          .where(eq(extracurricularActivities.schoolId, ctx.schoolId));
+      }
+      if (hasClasses) {
+        await tx.delete(classes).where(eq(classes.schoolId, ctx.schoolId));
+      }
+      if (hasMajors) {
+        await tx.delete(schoolMajors).where(eq(schoolMajors.schoolId, ctx.schoolId));
+      }
+      if (hasMembers) {
+        await tx.delete(schoolMembers).where(eq(schoolMembers.schoolId, ctx.schoolId));
+      }
+
+      // 1. School settings
       const cfg = payload.data.schoolSettings;
       if (cfg && typeof cfg.schoolName === 'string' && cfg.schoolName.trim()) {
         await tx
@@ -3072,7 +3196,8 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
             homeroomSignatureUrl: sanitizeImageUrl(cfg.homeroomSignatureUrl),
             coverSignCity: String(cfg.coverSignCity ?? '').trim(),
             coverSignDate: String(cfg.coverSignDate ?? '').trim(),
-            coverSignerTitle: String(cfg.coverSignerTitle ?? 'Kepala Sekolah,').trim() || 'Kepala Sekolah,',
+            coverSignerTitle:
+              String(cfg.coverSignerTitle ?? 'Kepala Sekolah,').trim() || 'Kepala Sekolah,',
             coverPrincipalName: String(cfg.coverPrincipalName ?? '').trim(),
             coverPrincipalNip: String(cfg.coverPrincipalNip ?? '').trim(),
             coverPrincipalSignatureUrl: sanitizeImageUrl(cfg.coverPrincipalSignatureUrl),
@@ -3083,13 +3208,92 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
           .where(eq(schoolSettings.schoolId, ctx.schoolId));
       }
 
-      const rawMajors = Array.isArray(payload.data.majors) ? payload.data.majors : [];
+      // 2. Members / Guru / Admin accounts
+      const memberIdMap = new Map<number, number>();
+      const memberByEmail = new Map<string, number>();
+      let restoredMembersCount = 0;
+
+      if (hasMembers) {
+        for (const mem of rawMembers) {
+          const cleanEmail = String(mem?.email ?? '').trim().toLowerCase();
+          if (!cleanEmail) continue;
+          if (memberByEmail.has(cleanEmail)) {
+            if (mem.id) {
+              memberIdMap.set(Number(mem.id), memberByEmail.get(cleanEmail)!);
+            }
+            continue;
+          }
+          const isCurrentAdmin = Boolean(currentAdminEmail && cleanEmail === currentAdminEmail);
+          const [insertedMem] = await tx
+            .insert(schoolMembers)
+            .values({
+              schoolId: ctx.schoolId,
+              userId: isCurrentAdmin ? ctx.user.id : userIdByEmail.get(cleanEmail) ?? null,
+              email: cleanEmail,
+              name: String(mem.name ?? '').trim() || cleanEmail.split('@')[0],
+              nip: String(mem.nip ?? '').trim(),
+              signatureUrl: sanitizeImageUrl(mem.signatureUrl),
+              isAdmin: isCurrentAdmin ? true : Boolean(mem.isAdmin),
+            })
+            .returning({ id: schoolMembers.id });
+          if (insertedMem) {
+            if (mem.id) memberIdMap.set(Number(mem.id), insertedMem.id);
+            memberByEmail.set(cleanEmail, insertedMem.id);
+            restoredMembersCount += 1;
+          }
+        }
+
+        // Guarantee current logged-in Admin still has an active Admin row even if backup came from another admin
+        if (currentAdminEmail && !memberByEmail.has(currentAdminEmail)) {
+          const [selfMem] = await tx
+            .insert(schoolMembers)
+            .values({
+              schoolId: ctx.schoolId,
+              userId: ctx.user.id,
+              email: currentAdminEmail,
+              name: ctx.member.name || ctx.user.name || currentAdminEmail.split('@')[0],
+              nip: ctx.member.nip || '',
+              signatureUrl: ctx.member.signatureUrl || '',
+              isAdmin: true,
+            })
+            .returning({ id: schoolMembers.id });
+          if (selfMem) {
+            memberIdMap.set(ctx.member.id, selfMem.id);
+            memberByEmail.set(currentAdminEmail, selfMem.id);
+            restoredMembersCount += 1;
+          }
+        }
+      } else {
+        existingMemberRows.forEach((m) => {
+          memberIdMap.set(m.id, m.id);
+          if (m.email) memberByEmail.set(m.email.trim().toLowerCase(), m.id);
+        });
+        restoredMembersCount = existingMemberRows.length;
+      }
+
+      const resolveMemberId = (
+        oldId?: number | null,
+        email?: string | null
+      ): number | null => {
+        if (oldId && memberIdMap.has(Number(oldId))) {
+          return memberIdMap.get(Number(oldId))!;
+        }
+        const cleanEmail = String(email ?? '').trim().toLowerCase();
+        if (cleanEmail && memberByEmail.has(cleanEmail)) {
+          return memberByEmail.get(cleanEmail)!;
+        }
+        return null;
+      };
+
+      // 3. Majors / Konsentrasi Keahlian
       const majorByName = new Map<string, number>();
-      const existingMajors = await tx
-        .select()
-        .from(schoolMajors)
-        .where(eq(schoolMajors.schoolId, ctx.schoolId));
-      existingMajors.forEach((m) => majorByName.set(m.name.trim().toLowerCase(), m.id));
+      if (!hasMajors) {
+        const existingMajors = await tx
+          .select()
+          .from(schoolMajors)
+          .where(eq(schoolMajors.schoolId, ctx.schoolId));
+        existingMajors.forEach((m) => majorByName.set(m.name.trim().toLowerCase(), m.id));
+      }
 
       for (const maj of rawMajors) {
         if (!maj || !maj.name || !String(maj.name).trim()) continue;
@@ -3111,13 +3315,14 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
         }
       }
 
-      const existingClasses = await tx
-        .select()
-        .from(classes)
-        .where(eq(classes.schoolId, ctx.schoolId));
+      // 4. Classes
+      const classIdMap = new Map<number, number>();
+      const existingClasses = hasClasses
+        ? []
+        : await tx.select().from(classes).where(eq(classes.schoolId, ctx.schoolId));
       const classByName = new Map(existingClasses.map((c) => [c.name.toLowerCase(), c]));
+      let restoredClassesCount = existingClasses.length;
 
-      const rawBackedClasses = Array.isArray(payload.data.classes) ? payload.data.classes : [];
       for (const clsItem of rawBackedClasses) {
         if (!clsItem || !clsItem.name || !String(clsItem.name).trim()) continue;
         const cname = String(clsItem.name).trim();
@@ -3139,6 +3344,10 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
             majorByName.set(majorName.toLowerCase(), insertedMaj.id);
           }
         }
+        const resolvedHomeroomId = resolveMemberId(
+          clsItem.homeroomMemberId,
+          clsItem.homeroomMemberEmail
+        );
         const existingCls = classByName.get(cname.toLowerCase());
         if (!existingCls) {
           const [createdCls] = await tx
@@ -3149,14 +3358,19 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
               majorId: resolvedMajorId,
               major: majorName,
               phase: String(clsItem.phase ?? 'Fase E').trim() || 'Fase E',
-              homeroomMemberId: ctx.member.id,
+              homeroomMemberId: resolvedHomeroomId,
               sortOrder: Math.max(1, clampInt(clsItem.sortOrder ?? classByName.size + 1)),
             })
             .returning();
           classByName.set(cname.toLowerCase(), createdCls);
+          if (clsItem.id) classIdMap.set(Number(clsItem.id), createdCls.id);
+          restoredClassesCount += 1;
+        } else if (clsItem.id) {
+          classIdMap.set(Number(clsItem.id), existingCls.id);
         }
       }
 
+      // 5. Subjects
       const subjectIdMap = new Map<number, number>();
       const newSubjectIdByCode = new Map<string, number>();
       let insertedSubjectsCount = 0;
@@ -3185,25 +3399,55 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
         }
       }
 
+      // 6. Teaching Assignments
       const restoredAssignments: Array<typeof teachingAssignments.$inferInsert> = [];
       const seenAssignKeys = new Set<string>();
-      for (const prev of preservedAssignments) {
-        const newSubId = newSubjectIdByCode.get(prev.subjectCode);
-        if (!newSubId) continue;
-        const key = `${prev.memberId}-${newSubId}-${prev.classId}`;
-        if (seenAssignKeys.has(key)) continue;
-        seenAssignKeys.add(key);
-        restoredAssignments.push({
-          schoolId: ctx.schoolId,
-          memberId: prev.memberId,
-          subjectId: newSubId,
-          classId: prev.classId,
-        });
+      if (hasAssignments) {
+        for (const assign of rawAssignments) {
+          const newMemberId = resolveMemberId(assign.memberId, assign.memberEmail);
+          const newSubId =
+            subjectIdMap.get(Number(assign.subjectId)) ??
+            (assign.subjectCode
+              ? newSubjectIdByCode.get(String(assign.subjectCode).trim().toUpperCase())
+              : undefined);
+          const newClassId =
+            classIdMap.get(Number(assign.classId)) ??
+            (assign.className
+              ? classByName.get(String(assign.className).trim().toLowerCase())?.id
+              : undefined);
+          if (!newMemberId || !newSubId || !newClassId) continue;
+          const key = `${newMemberId}-${newSubId}-${newClassId}`;
+          if (seenAssignKeys.has(key)) continue;
+          seenAssignKeys.add(key);
+          restoredAssignments.push({
+            schoolId: ctx.schoolId,
+            memberId: newMemberId,
+            subjectId: newSubId,
+            classId: newClassId,
+          });
+        }
+      } else {
+        for (const prev of preservedAssignments) {
+          const newSubId = newSubjectIdByCode.get(prev.subjectCode);
+          const newClassId = classIdMap.get(prev.classId) ?? prev.classId;
+          const newMemberId = memberIdMap.get(prev.memberId) ?? prev.memberId;
+          if (!newSubId || !newClassId || !newMemberId) continue;
+          const key = `${newMemberId}-${newSubId}-${newClassId}`;
+          if (seenAssignKeys.has(key)) continue;
+          seenAssignKeys.add(key);
+          restoredAssignments.push({
+            schoolId: ctx.schoolId,
+            memberId: newMemberId,
+            subjectId: newSubId,
+            classId: newClassId,
+          });
+        }
       }
       if (restoredAssignments.length > 0) {
         await tx.insert(teachingAssignments).values(restoredAssignments);
       }
 
+      // 7. CP & TP
       const rawCps = Array.isArray(payload.data.learningCompetencies)
         ? payload.data.learningCompetencies
         : [];
@@ -3249,25 +3493,37 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
         if (insertedTp) tpIdMap.set(Number(tp.id), insertedTp.id);
       }
 
+      // 8. Students
       const studentIdMap = new Map<number, number>();
       let insertedStudentsCount = 0;
+      const classById = new Map<number, typeof classes.$inferSelect>();
+      classByName.forEach((cls) => classById.set(cls.id, cls));
+
       for (const st of rawStudents) {
         if (!st || !st.fullName || !st.nisn) continue;
         const cname = String(st.className ?? 'X').trim();
-        let targetClass = classByName.get(cname.toLowerCase());
+        const mappedClsId = st.classId ? classIdMap.get(Number(st.classId)) : undefined;
+        let targetClass =
+          (mappedClsId ? classById.get(mappedClsId) : undefined) ??
+          classByName.get(cname.toLowerCase());
         if (!targetClass) {
+          const fallbackAdminId = currentAdminEmail
+            ? memberByEmail.get(currentAdminEmail) ?? null
+            : null;
           const [createdCls] = await tx
             .insert(classes)
             .values({
               schoolId: ctx.schoolId,
               name: cname,
               phase: cname.startsWith('X') && !cname.startsWith('XI') ? 'Fase E' : 'Fase F',
-              homeroomMemberId: ctx.member.id,
+              homeroomMemberId: fallbackAdminId,
               sortOrder: classByName.size + 1,
             })
             .returning();
           targetClass = createdCls;
           classByName.set(cname.toLowerCase(), createdCls);
+          classById.set(createdCls.id, createdCls);
+          restoredClassesCount += 1;
         }
 
         const nis = String(st.nis ?? '').trim();
@@ -3304,6 +3560,7 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
         }
       }
 
+      // 9. Grades
       const remapTpList = (raw?: string) => {
         if (!raw) return '[]';
         try {
@@ -3371,9 +3628,12 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
         await tx.insert(grades).values(gradeInserts);
       }
 
+      // 10. Master Extracurricular Activities & Student Extracurricular entries
       const activityIdMap = new Map<number, number>();
       const activityByName = new Map(
-        existingActivityRows.map((a) => [a.name.trim().toLowerCase(), a.id])
+        hasActivities
+          ? []
+          : existingActivityRows.map((a) => [a.name.trim().toLowerCase(), a.id])
       );
 
       for (const act of rawActivities) {
@@ -3384,10 +3644,7 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
         if (existingId) {
           activityIdMap.set(Number(act.id), existingId);
         } else {
-          const coachId =
-            act.coachMemberId && validMemberIdSet.has(Number(act.coachMemberId))
-              ? Number(act.coachMemberId)
-              : null;
+          const coachId = resolveMemberId(act.coachMemberId, act.coachMemberEmail);
           const [insertedAct] = await tx
             .insert(extracurricularActivities)
             .values({
@@ -3435,6 +3692,8 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
         subjectsCount: insertedSubjectsCount,
         gradesCount: gradeInserts.length,
         extracurricularsCount: extraInserts.length,
+        membersCount: restoredMembersCount,
+        classesCount: restoredClassesCount,
       };
     });
   } catch (error) {
