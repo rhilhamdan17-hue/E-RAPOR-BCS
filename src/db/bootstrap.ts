@@ -2,7 +2,10 @@ import { createPool } from './index.ts';
 
 declare global {
   var _schemaBootstrapPromise: Promise<void> | undefined;
+  var _schemaBootstrapVersion: string | undefined;
 }
+
+const SCHEMA_BOOTSTRAP_VERSION = '2026-12-11-alumni-v1';
 
 const SCHEMA_BOOTSTRAP_SQL = `
 CREATE TABLE IF NOT EXISTS users (
@@ -244,12 +247,17 @@ export async function ensureDatabaseSchema(): Promise<void> {
   if (!process.env.DATABASE_URL) {
     return;
   }
-  if (!global._schemaBootstrapPromise) {
+  if (
+    !global._schemaBootstrapPromise ||
+    global._schemaBootstrapVersion !== SCHEMA_BOOTSTRAP_VERSION
+  ) {
+    global._schemaBootstrapVersion = SCHEMA_BOOTSTRAP_VERSION;
     global._schemaBootstrapPromise = (async () => {
       const pool = createPool();
       await pool.query(SCHEMA_BOOTSTRAP_SQL);
     })().catch((err) => {
       global._schemaBootstrapPromise = undefined;
+      global._schemaBootstrapVersion = undefined;
       throw err;
     });
   }

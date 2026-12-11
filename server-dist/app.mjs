@@ -4266,6 +4266,7 @@ var requireAuth = async (req, res, next) => {
 };
 
 // src/db/bootstrap.ts
+var SCHEMA_BOOTSTRAP_VERSION = "2026-12-11-alumni-v1";
 var SCHEMA_BOOTSTRAP_SQL = `
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
@@ -4505,12 +4506,14 @@ async function ensureDatabaseSchema() {
   if (!process.env.DATABASE_URL) {
     return;
   }
-  if (!global._schemaBootstrapPromise) {
+  if (!global._schemaBootstrapPromise || global._schemaBootstrapVersion !== SCHEMA_BOOTSTRAP_VERSION) {
+    global._schemaBootstrapVersion = SCHEMA_BOOTSTRAP_VERSION;
     global._schemaBootstrapPromise = (async () => {
       const pool2 = createPool();
       await pool2.query(SCHEMA_BOOTSTRAP_SQL);
     })().catch((err) => {
       global._schemaBootstrapPromise = void 0;
+      global._schemaBootstrapVersion = void 0;
       throw err;
     });
   }
