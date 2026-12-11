@@ -49,6 +49,7 @@ export interface MemberContext {
     name: string;
     nip: string;
     signatureUrl: string;
+    avatarUrl: string;
     isAdmin: boolean;
   };
   homeroomClassIds: number[];
@@ -69,6 +70,19 @@ export function sanitizeImageUrl(raw?: string | null): string {
   } catch {
     throw new Error('Format link gambar tidak valid. Salin link Google Drive yang diawali https://.');
   }
+}
+
+export function sanitizeAvatarUrl(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    if (trimmed.length > 450_000) {
+      throw new Error('Ukuran foto terlalu besar. Gunakan gambar maksimal ~300 KB.');
+    }
+    return trimmed;
+  }
+  return sanitizeImageUrl(trimmed);
 }
 
 export function computePredicate(score: number, _kktp = 75): string {
@@ -642,6 +656,7 @@ export async function getOrCreateUserContext(
         name: member.name,
         nip: member.nip,
         signatureUrl: member.signatureUrl,
+        avatarUrl: member.avatarUrl || '',
         isAdmin: member.isAdmin,
       },
       homeroomClassIds: homeroomRows.map((c) => c.id),
@@ -935,6 +950,7 @@ export async function getWorkspaceData(ctx: MemberContext) {
             name: m.name,
             nip: m.nip,
             signatureUrl: m.signatureUrl,
+            avatarUrl: m.avatarUrl,
             isAdmin: m.isAdmin,
           })),
       teachingAssignments: isAdmin ? assignmentRows : ctx.assignments,
@@ -2823,6 +2839,7 @@ export interface BackupPayload {
       name: string;
       nip: string;
       signatureUrl?: string;
+      avatarUrl?: string;
       isAdmin: boolean;
     }>;
     majors?: Array<{ id: number; code: string; name: string; sortOrder: number }>;
@@ -3102,6 +3119,7 @@ export async function exportBackupSnapshot(ctx: MemberContext): Promise<BackupPa
           name: m.name,
           nip: m.nip ?? '',
           signatureUrl: m.signatureUrl ?? '',
+          avatarUrl: m.avatarUrl ?? '',
           isAdmin: Boolean(m.isAdmin),
         })),
         majors: workspace.majors.map((m) => ({
@@ -3796,6 +3814,7 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
               name: String(mem.name ?? '').trim() || cleanEmail.split('@')[0],
               nip: String(mem.nip ?? '').trim(),
               signatureUrl: sanitizeImageUrl(mem.signatureUrl),
+              avatarUrl: sanitizeAvatarUrl(mem.avatarUrl),
               isAdmin: isCurrentAdmin ? true : Boolean(mem.isAdmin),
             })
             .returning({ id: schoolMembers.id });
@@ -3817,6 +3836,7 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
               name: ctx.member.name || ctx.user.name || currentAdminEmail.split('@')[0],
               nip: ctx.member.nip || '',
               signatureUrl: ctx.member.signatureUrl || '',
+              avatarUrl: ctx.member.avatarUrl || '',
               isAdmin: true,
             })
             .returning({ id: schoolMembers.id });
@@ -5314,5 +5334,33 @@ export async function restoreAlumniToStudent(
       throw error;
     }
     throw new Error('Gagal mengembalikan alumni ke daftar siswa aktif.', { cause: error });
+  }
+}
+
+export async function updateMyAvatar(
+  ctx: MemberContext,
+  data: { avatarUrl: string; name?: string }
+) {
+  const cleanAvatarUrl = sanitizeAvatarUrl(data.avatarUrl);
+  const cleanName = data.name !== undefined ? data.name.trim() : undefined;
+  try {
+    const [updated] = await db
+      .update(schoolMembers)
+      .set({
+        avatarUrl: cleanAvatarUrl,
+        ...(cleanName ? { name: cleanName } : {}),
+      })
+      .where(
+        and(eq(schoolMembers.id, ctx.member.id), eq(schoolMembers.schoolId, ctx.schoolId))
+      )
+      .returning({
+        id: schoolMembers.id,
+        avatarUrl: schoolMembers.avatarUrl,
+        name: schoolMembers.name,
+      });
+    return updated ?? { id: ctx.member.id, avatarUrl: cleanAvatarUrl, name: ctx.member.name };
+  } catch (error) {
+    console.error('Failed to updateMyAvatar:', error);
+    throw new Error('Gagal menyimpan foto profil akun.', { cause: error });
   }
 }

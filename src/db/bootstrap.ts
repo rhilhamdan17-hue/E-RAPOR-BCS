@@ -5,7 +5,7 @@ declare global {
   var _schemaBootstrapVersion: string | undefined;
 }
 
-const SCHEMA_BOOTSTRAP_VERSION = '2026-12-11-alumni-v1';
+const SCHEMA_BOOTSTRAP_VERSION = '2026-12-11-member-avatar-v1';
 
 const SCHEMA_BOOTSTRAP_SQL = `
 CREATE TABLE IF NOT EXISTS users (
@@ -31,9 +31,11 @@ CREATE TABLE IF NOT EXISTS school_members (
   name TEXT NOT NULL,
   nip TEXT NOT NULL DEFAULT '',
   signature_url TEXT NOT NULL DEFAULT '',
+  avatar_url TEXT NOT NULL DEFAULT '',
   is_admin BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMP DEFAULT NOW()
 );
+ALTER TABLE school_members ADD COLUMN IF NOT EXISTS avatar_url TEXT NOT NULL DEFAULT '';
 CREATE UNIQUE INDEX IF NOT EXISTS school_members_school_email_idx
   ON school_members (school_id, email);
 

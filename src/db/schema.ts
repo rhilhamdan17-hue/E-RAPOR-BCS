@@ -38,6 +38,7 @@ export const schoolMembers = pgTable(
     name: text('name').notNull(),
     nip: text('nip').default('').notNull(),
     signatureUrl: text('signature_url').default('').notNull(),
+    avatarUrl: text('avatar_url').default('').notNull(),
     isAdmin: boolean('is_admin').default(false).notNull(),
     createdAt: timestamp('created_at').defaultNow(),
   },

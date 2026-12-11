@@ -208,6 +208,7 @@ var schoolMembers = pgTable(
     name: text("name").notNull(),
     nip: text("nip").default("").notNull(),
     signatureUrl: text("signature_url").default("").notNull(),
+    avatarUrl: text("avatar_url").default("").notNull(),
     isAdmin: boolean("is_admin").default(false).notNull(),
     createdAt: timestamp("created_at").defaultNow()
   },
@@ -666,6 +667,18 @@ function sanitizeImageUrl(raw) {
     throw new Error("Format link gambar tidak valid. Salin link Google Drive yang diawali https://.");
   }
 }
+function sanitizeAvatarUrl(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    if (trimmed.length > 45e4) {
+      throw new Error("Ukuran foto terlalu besar. Gunakan gambar maksimal ~300 KB.");
+    }
+    return trimmed;
+  }
+  return sanitizeImageUrl(trimmed);
+}
 function computePredicate(score, _kktp = 75) {
   if (score >= 90) return "A";
   if (score >= 80) return "B";
@@ -1096,6 +1109,7 @@ async function getOrCreateUserContext(uid, email, name) {
         name: member.name,
         nip: member.nip,
         signatureUrl: member.signatureUrl,
+        avatarUrl: member.avatarUrl || "",
         isAdmin: member.isAdmin
       },
       homeroomClassIds: homeroomRows.map((c) => c.id),
@@ -1274,6 +1288,7 @@ async function getWorkspaceData(ctx) {
         name: m.name,
         nip: m.nip,
         signatureUrl: m.signatureUrl,
+        avatarUrl: m.avatarUrl,
         isAdmin: m.isAdmin
       })),
       teachingAssignments: isAdmin ? assignmentRows : ctx.assignments,
@@ -2641,6 +2656,7 @@ async function exportBackupSnapshot(ctx) {
           name: m.name,
           nip: m.nip ?? "",
           signatureUrl: m.signatureUrl ?? "",
+          avatarUrl: m.avatarUrl ?? "",
           isAdmin: Boolean(m.isAdmin)
         })),
         majors: workspace.majors.map((m) => ({
@@ -3183,6 +3199,7 @@ async function restoreBackupSnapshot(ctx, payload) {
             name: String(mem.name ?? "").trim() || cleanEmail.split("@")[0],
             nip: String(mem.nip ?? "").trim(),
             signatureUrl: sanitizeImageUrl(mem.signatureUrl),
+            avatarUrl: sanitizeAvatarUrl(mem.avatarUrl),
             isAdmin: isCurrentAdmin ? true : Boolean(mem.isAdmin)
           }).returning({ id: schoolMembers.id });
           if (insertedMem) {
@@ -3199,6 +3216,7 @@ async function restoreBackupSnapshot(ctx, payload) {
             name: ctx.member.name || ctx.user.name || currentAdminEmail.split("@")[0],
             nip: ctx.member.nip || "",
             signatureUrl: ctx.member.signatureUrl || "",
+            avatarUrl: ctx.member.avatarUrl || "",
             isAdmin: true
           }).returning({ id: schoolMembers.id });
           if (selfMem) {
@@ -4235,6 +4253,26 @@ async function restoreAlumniToStudent(ctx, alumniId, targetClassId) {
     throw new Error("Gagal mengembalikan alumni ke daftar siswa aktif.", { cause: error });
   }
 }
+async function updateMyAvatar(ctx, data) {
+  const cleanAvatarUrl = sanitizeAvatarUrl(data.avatarUrl);
+  const cleanName = data.name !== void 0 ? data.name.trim() : void 0;
+  try {
+    const [updated] = await db.update(schoolMembers).set({
+      avatarUrl: cleanAvatarUrl,
+      ...cleanName ? { name: cleanName } : {}
+    }).where(
+      and(eq(schoolMembers.id, ctx.member.id), eq(schoolMembers.schoolId, ctx.schoolId))
+    ).returning({
+      id: schoolMembers.id,
+      avatarUrl: schoolMembers.avatarUrl,
+      name: schoolMembers.name
+    });
+    return updated ?? { id: ctx.member.id, avatarUrl: cleanAvatarUrl, name: ctx.member.name };
+  } catch (error) {
+    console.error("Failed to updateMyAvatar:", error);
+    throw new Error("Gagal menyimpan foto profil akun.", { cause: error });
+  }
+}
 
 // src/middleware/auth.ts
 var requireAuth = async (req, res, next) => {
@@ -4266,7 +4304,7 @@ var requireAuth = async (req, res, next) => {
 };
 
 // src/db/bootstrap.ts
-var SCHEMA_BOOTSTRAP_VERSION = "2026-12-11-alumni-v1";
+var SCHEMA_BOOTSTRAP_VERSION = "2026-12-11-member-avatar-v1";
 var SCHEMA_BOOTSTRAP_SQL = `
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
@@ -4291,9 +4329,11 @@ CREATE TABLE IF NOT EXISTS school_members (
   name TEXT NOT NULL,
   nip TEXT NOT NULL DEFAULT '',
   signature_url TEXT NOT NULL DEFAULT '',
+  avatar_url TEXT NOT NULL DEFAULT '',
   is_admin BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMP DEFAULT NOW()
 );
+ALTER TABLE school_members ADD COLUMN IF NOT EXISTS avatar_url TEXT NOT NULL DEFAULT '';
 CREATE UNIQUE INDEX IF NOT EXISTS school_members_school_email_idx
   ON school_members (school_id, email);
 
@@ -4631,6 +4671,19 @@ app.get("/api/workspace", requireAuth, async (req, res) => {
   } catch (error) {
     const msg = error instanceof Error ? error.message : "Gagal memuat workspace.";
     res.status(500).json({ error: msg });
+  }
+});
+app.put("/api/profile/avatar", requireAuth, async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const updated = await updateMyAvatar(req.ctx, {
+      avatarUrl: typeof body.avatarUrl === "string" ? body.avatarUrl : "",
+      name: typeof body.name === "string" ? body.name : void 0
+    });
+    res.json(updated);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : "Gagal menyimpan foto profil.";
+    res.status(400).json({ error: msg });
   }
 });
 app.put("/api/settings", requireAuth, async (req, res) => {

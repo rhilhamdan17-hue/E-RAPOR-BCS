@@ -42,6 +42,7 @@ import {
   updateExtracurricularActivity,
   updateLearningCompetency,
   updateLearningObjective,
+  updateMyAvatar,
   updateSchoolClass,
   updateSchoolMajor,
   updateSchoolSettings,
@@ -173,6 +174,21 @@ app.get('/api/workspace', requireAuth, async (req: AuthRequest, res) => {
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Gagal memuat workspace.';
     res.status(500).json({ error: msg });
+  }
+});
+
+// Self-service account avatar update (any signed-in member)
+app.put('/api/profile/avatar', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const body = req.body ?? {};
+    const updated = await updateMyAvatar(req.ctx!, {
+      avatarUrl: typeof body.avatarUrl === 'string' ? body.avatarUrl : '',
+      name: typeof body.name === 'string' ? body.name : undefined,
+    });
+    res.json(updated);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Gagal menyimpan foto profil.';
+    res.status(400).json({ error: msg });
   }
 });
 

@@ -56,6 +56,7 @@ export interface SchoolMember {
   name: string;
   nip: string;
   signatureUrl?: string;
+  avatarUrl?: string;
   isAdmin: boolean;
 }
 
@@ -73,6 +74,7 @@ export interface CurrentMember {
   name: string;
   nip: string;
   signatureUrl?: string;
+  avatarUrl?: string;
   isAdmin: boolean;
   homeroomClassIds: number[];
   assignments: Array<{ subjectId: number; classId: number }>;
@@ -585,6 +587,10 @@ export function normalizeSafeImageUrl(rawUrl?: string | null): string | null {
   if (!rawUrl || typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
+
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
 
   try {
     const parsed = new URL(trimmed);

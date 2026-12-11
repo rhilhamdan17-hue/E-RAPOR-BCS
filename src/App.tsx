@@ -5,6 +5,7 @@ import {
   BarChart3,
   BookMarked,
   BookOpen,
+  ChevronDown,
   ClipboardList,
   DatabaseBackup,
   FileSpreadsheet,
@@ -43,6 +44,7 @@ import { BackupFileShape, BackupTab } from './components/BackupTab';
 import { TeachersTab } from './components/TeachersTab';
 import { AlumniTab } from './components/AlumniTab';
 import { ClassPromotionModal } from './components/ClassPromotionModal';
+import { AccountProfileModal, UserAvatarBadge } from './components/AccountProfileModal';
 import {
   Alumni,
   Grade,
@@ -93,6 +95,7 @@ export default function App() {
   const [requestedRoleView, setRequestedRoleView] = useState<PortalRoleMode | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showPromotionModal, setShowPromotionModal] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -876,6 +879,20 @@ export default function App() {
     );
   };
 
+  const handleSaveMyAvatar = async (avatarUrl: string, name?: string) => {
+    await runWithFeedback(
+      'Menyimpan foto profil akun...',
+      'Foto dan profil akun berhasil diperbarui.',
+      async () => {
+        await apiFetch('/api/profile/avatar', {
+          method: 'PUT',
+          body: JSON.stringify({ avatarUrl, name }),
+        });
+        await loadWorkspace();
+      }
+    );
+  };
+
   const availableRoleViews = useMemo<PortalRoleMode[]>(() => {
     if (!workspace) return [];
     const views: PortalRoleMode[] = [];
@@ -1106,8 +1123,6 @@ export default function App() {
 
   const activeNavGroup = navGroups.find((g) => g.items.some((i) => i.id === activeTab));
   const activeNavLabel = navItems.find((i) => i.id === activeTab)?.label ?? 'E-Rapor';
-  const canPrintAny =
-    workspace.currentMember.isAdmin || workspace.currentMember.homeroomClassIds.length > 0;
 
   const roleLabels: string[] = [];
   if (workspace.currentMember.isAdmin) roleLabels.push('Admin');
@@ -1210,17 +1225,32 @@ export default function App() {
         <div className="px-3.5 py-3 border-t border-slate-200 space-y-2.5 shrink-0">
           {renderRoleSwitcher()}
 
-          <div className="text-xs">
-            <p className="font-semibold text-slate-900 truncate">
-              {workspace.currentMember.name || workspace.user.name}
-            </p>
-            <p className="text-slate-500 truncate">{workspace.user.email}</p>
-            {roleLabels.length > 0 && (
-              <p className="text-[11px] font-medium text-blue-800 mt-0.5 truncate">
-                {roleLabels.join(' · ')}
+          <button
+            type="button"
+            onClick={() => setShowProfileModal(true)}
+            className="w-full flex items-center gap-2.5 text-left p-1.5 -m-1.5 rounded-lg hover:bg-slate-100 transition-colors"
+            title="Atur akun & foto profil"
+          >
+            <UserAvatarBadge
+              customAvatarUrl={workspace.currentMember.avatarUrl}
+              gmailPhotoUrl={firebaseUser.photoURL}
+              name={workspace.currentMember.name || workspace.user.name}
+              email={workspace.user.email}
+              sizeClass="w-8 h-8"
+              textSizeClass="text-[11px]"
+            />
+            <div className="text-xs min-w-0 flex-1">
+              <p className="font-semibold text-slate-900 truncate">
+                {workspace.currentMember.name || workspace.user.name}
               </p>
-            )}
-          </div>
+              <p className="text-slate-500 truncate">{workspace.user.email}</p>
+              {roleLabels.length > 0 && (
+                <p className="text-[11px] font-medium text-blue-800 mt-0.5 truncate">
+                  {roleLabels.join(' · ')}
+                </p>
+              )}
+            </div>
+          </button>
           <button
             type="button"
             onClick={handleLogout}
@@ -1324,19 +1354,28 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <span className="hidden sm:inline text-xs text-slate-500">
+            <span className="hidden md:inline text-xs text-slate-500">
               Semester {workspace.schoolSettings.semester} · {workspace.schoolSettings.academicYear}
             </span>
-            {canPrintAny && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('print')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                Pratinjau Rapor
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setShowProfileModal(true)}
+              className="inline-flex items-center gap-2.5 pl-1.5 pr-3 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+              title="Akun & Pengaturan Foto Profil"
+            >
+              <UserAvatarBadge
+                customAvatarUrl={workspace.currentMember.avatarUrl}
+                gmailPhotoUrl={firebaseUser.photoURL}
+                name={workspace.currentMember.name || workspace.user.name}
+                email={workspace.user.email}
+                sizeClass="w-7 h-7"
+                textSizeClass="text-[11px]"
+              />
+              <span className="hidden sm:inline text-xs font-semibold text-slate-800 max-w-[140px] truncate">
+                {workspace.currentMember.name || workspace.user.name}
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+            </button>
           </div>
         </header>
 
@@ -1663,6 +1702,18 @@ export default function App() {
           onPromote={handlePromoteStudents}
         />
       )}
+
+      <AccountProfileModal
+        open={showProfileModal}
+        onClose={() => setShowProfileModal(false)}
+        displayName={workspace.currentMember.name || workspace.user.name}
+        email={workspace.user.email}
+        roleLabels={roleLabels}
+        gmailPhotoUrl={firebaseUser.photoURL}
+        currentAvatarUrl={workspace.currentMember.avatarUrl ?? ''}
+        onSaveAvatar={handleSaveMyAvatar}
+        onLogout={handleLogout}
+      />
     </div>
   );
 }
