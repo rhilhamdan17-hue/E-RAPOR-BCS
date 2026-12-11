@@ -15,6 +15,7 @@ import {
   LogOut,
   Menu,
   Printer,
+  ScrollText,
   Settings,
   TableProperties,
   UserCog,
@@ -34,6 +35,7 @@ import { CpTpTab } from './components/CpTpTab';
 import { AttendanceExtraTab } from './components/AttendanceExtraTab';
 import { ExtracurricularTab } from './components/ExtracurricularTab';
 import { LedgerTab } from './components/LedgerTab';
+import { IjazahTab } from './components/IjazahTab';
 import { PrintReportTab } from './components/PrintReportTab';
 import { CoverPrintTab } from './components/CoverPrintTab';
 import { SettingsTab } from './components/SettingsTab';
@@ -65,6 +67,7 @@ type TabKey =
   | 'attendance'
   | 'extracurriculars'
   | 'ledger'
+  | 'ijazah'
   | 'cover'
   | 'print'
   | 'teachers'
@@ -700,6 +703,15 @@ export default function App() {
     );
   };
 
+  const handleLoadSemesterArchiveForIjazah = async (backupId: number) => {
+    return await apiFetch<{
+      academicYear: string;
+      semester: string;
+      label?: string;
+      snapshot: BackupFileShape;
+    }>(`/api/semester-backups/${backupId}/download`);
+  };
+
   const handleRestoreSemesterArchive = async (backupId: number) => {
     return await runWithFeedback(
       'Memulihkan arsip semester...',
@@ -939,6 +951,7 @@ export default function App() {
           category: 'Leger & Cetak Rapor',
           items: [
             { id: 'ledger' as TabKey, label: 'Leger Nilai', icon: TableProperties },
+            { id: 'ijazah' as TabKey, label: 'Nilai Ijazah', icon: ScrollText },
             { id: 'cover' as TabKey, label: 'Cetak Sampul Rapor', icon: BookMarked },
             { id: 'print' as TabKey, label: 'Cetak Rapor A4', icon: Printer },
           ],
@@ -977,6 +990,7 @@ export default function App() {
           category: 'Leger & Cetak Rapor',
           items: [
             { id: 'ledger' as TabKey, label: 'Leger Nilai', icon: TableProperties },
+            { id: 'ijazah' as TabKey, label: 'Nilai Ijazah', icon: ScrollText },
             { id: 'cover' as TabKey, label: 'Cetak Sampul Rapor', icon: BookMarked },
             { id: 'print' as TabKey, label: 'Cetak Rapor A4', icon: Printer },
           ],
@@ -1532,6 +1546,19 @@ export default function App() {
               grades={workspace.grades}
               onOpenStudentReport={handleOpenStudentReport}
               onOpenGradeEditor={handleOpenGradeEditor}
+            />
+          )}
+
+          {activeTab === 'ijazah' && (
+            <IjazahTab
+              currentMember={workspace.currentMember}
+              schoolSettings={workspace.schoolSettings}
+              classes={workspace.classes}
+              students={workspace.students}
+              subjects={workspace.subjects}
+              grades={workspace.grades}
+              semesterBackups={workspace.semesterBackups ?? []}
+              onLoadSemesterArchive={handleLoadSemesterArchiveForIjazah}
             />
           )}
 
