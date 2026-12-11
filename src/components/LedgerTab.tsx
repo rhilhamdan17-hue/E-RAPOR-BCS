@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Search } from 'lucide-react';
+import { Download, Edit3, Search } from 'lucide-react';
 import { CurrentMember, Grade, SchoolClass, SchoolSettings, Student, Subject } from '../types/rapor';
 import { useActionFeedback } from '../context/ActionFeedbackContext';
 
@@ -11,6 +11,7 @@ interface LedgerTabProps {
   subjects: Subject[];
   grades: Grade[];
   onOpenStudentReport: (studentId: number) => void;
+  onOpenGradeEditor?: (classId: number, subjectId?: number) => void;
 }
 
 export const LedgerTab: React.FC<LedgerTabProps> = ({
@@ -21,6 +22,7 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
   subjects,
   grades,
   onOpenStudentReport,
+  onOpenGradeEditor,
 }) => {
   const { notifySuccess } = useActionFeedback();
   const homeroomClasses = useMemo(() => {
@@ -166,15 +168,27 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
             Rekapitulasi nilai seluruh mata pelajaran, peringkat per kelas, dan absensi siap ekspor ke Excel.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleExportCsv}
-          disabled={ledgerRows.length === 0}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-800 hover:bg-blue-900 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
-        >
-          <Download className="w-3.5 h-3.5" />
-          Ekspor CSV (Excel)
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenGradeEditor && activeClass && (
+            <button
+              type="button"
+              onClick={() => onOpenGradeEditor(activeClass.id, subjects[0]?.id)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              Perbaiki Nilai Kelas
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={ledgerRows.length === 0}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-800 hover:bg-blue-900 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Ekspor CSV (Excel)
+          </button>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -242,10 +256,24 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
                 {subjects.map((subj) => (
                   <th
                     key={subj.id}
-                    title={subj.name}
+                    title={
+                      onOpenGradeEditor
+                        ? `${subj.name} — Klik untuk perbaiki nilai`
+                        : subj.name
+                    }
                     className="px-2.5 py-3 text-center font-mono whitespace-nowrap"
                   >
-                    {subj.code}
+                    {onOpenGradeEditor && activeClass ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenGradeEditor(activeClass.id, subj.id)}
+                        className="hover:text-blue-800 hover:underline font-mono"
+                      >
+                        {subj.code}
+                      </button>
+                    ) : (
+                      subj.code
+                    )}
                   </th>
                 ))}
                 <th className="px-3 py-3 text-right bg-slate-100/70 font-semibold">Jumlah</th>
@@ -295,7 +323,18 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
                               : 'text-slate-800'
                           }`}
                         >
-                          {val ?? '-'}
+                          {onOpenGradeEditor && activeClass ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenGradeEditor(activeClass.id, subj.id)}
+                              title={`Perbaiki nilai ${subj.name} — ${row.student.fullName}`}
+                              className="w-full hover:text-blue-800 hover:underline font-mono"
+                            >
+                              {val ?? '-'}
+                            </button>
+                          ) : (
+                            val ?? '-'
+                          )}
                         </td>
                       );
                     })}

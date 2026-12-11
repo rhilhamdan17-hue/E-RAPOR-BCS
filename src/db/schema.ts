@@ -141,6 +141,29 @@ export const students = pgTable('students', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
+export const alumni = pgTable('alumni', {
+  id: serial('id').primaryKey(),
+  schoolId: integer('school_id')
+    .references(() => schools.id, { onDelete: 'cascade' })
+    .notNull(),
+  nis: text('nis').default('').notNull(),
+  nisn: text('nisn').default('').notNull(),
+  fullName: text('full_name').notNull(),
+  gender: text('gender').default('L').notNull(),
+  birthPlace: text('birth_place').default('').notNull(),
+  birthDate: text('birth_date').default('').notNull(),
+  religion: text('religion').default('Islam').notNull(),
+  lastClassName: text('last_class_name').default('').notNull(),
+  majorName: text('major_name').default('').notNull(),
+  graduationYear: text('graduation_year').default('').notNull(),
+  graduationStatus: text('graduation_status').default('Lulus').notNull(),
+  parentName: text('parent_name').default('').notNull(),
+  address: text('address').default('').notNull(),
+  phone: text('phone').default('').notNull(),
+  notes: text('notes').default('').notNull(),
+  graduatedAt: timestamp('graduated_at').defaultNow(),
+});
+
 export const subjects = pgTable('subjects', {
   id: serial('id').primaryKey(),
   userId: integer('user_id')
@@ -314,6 +337,7 @@ export const schoolsRelations = relations(schools, ({ many }) => ({
   majors: many(schoolMajors),
   classes: many(classes),
   students: many(students),
+  alumni: many(alumni),
   subjects: many(subjects),
   extracurricularActivities: many(extracurricularActivities),
   semesterBackups: many(semesterBackups),

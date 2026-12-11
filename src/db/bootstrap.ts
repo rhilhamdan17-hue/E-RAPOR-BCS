@@ -217,6 +217,27 @@ CREATE TABLE IF NOT EXISTS semester_backups (
   created_by_email TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMP DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS alumni (
+  id SERIAL PRIMARY KEY,
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  nis TEXT NOT NULL DEFAULT '',
+  nisn TEXT NOT NULL DEFAULT '',
+  full_name TEXT NOT NULL,
+  gender TEXT NOT NULL DEFAULT 'L',
+  birth_place TEXT NOT NULL DEFAULT '',
+  birth_date TEXT NOT NULL DEFAULT '',
+  religion TEXT NOT NULL DEFAULT 'Islam',
+  last_class_name TEXT NOT NULL DEFAULT '',
+  major_name TEXT NOT NULL DEFAULT '',
+  graduation_year TEXT NOT NULL DEFAULT '',
+  graduation_status TEXT NOT NULL DEFAULT 'Lulus',
+  parent_name TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  graduated_at TIMESTAMP DEFAULT NOW()
+);
 `;
 
 export async function ensureDatabaseSchema(): Promise<void> {

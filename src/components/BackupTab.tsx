@@ -6,15 +6,18 @@ import {
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  GraduationCap,
   RotateCcw,
   Trash2,
   Upload,
 } from 'lucide-react';
 import {
+  CurrentMember,
   Extracurricular,
   Grade,
   LearningCompetency,
   LearningObjective,
+  SchoolClass,
   SchoolSettings,
   SemesterBackupSummary,
   Student,
@@ -25,6 +28,9 @@ import { useActionFeedback } from '../context/ActionFeedbackContext';
 export interface BackupFileShape {
   version: number;
   exportedAt: string;
+  scope?: 'school' | 'homeroom';
+  ownerEmail?: string;
+  homeroomClassNames?: string[];
   data: {
     schoolSettings: Partial<SchoolSettings> | null;
     members?: Array<{
@@ -71,6 +77,8 @@ export interface BackupFileShape {
 }
 
 interface BackupTabProps {
+  currentMember: CurrentMember;
+  classes: SchoolClass[];
   schoolSettings: SchoolSettings;
   students: Student[];
   subjects: Subject[];
@@ -92,6 +100,7 @@ interface BackupTabProps {
   onDownloadSemesterArchive: (backupId: number) => Promise<{
     academicYear: string;
     semester: string;
+    label?: string;
     snapshot: BackupFileShape;
   }>;
   onRestoreSemesterArchive: (backupId: number) => Promise<{
@@ -117,21 +126,30 @@ interface BackupTabProps {
   }>;
   onClearWorkspaceData: (payload: {
     archiveBeforeClear: boolean;
-    clearStudentsAndGrades: boolean;
-    clearSubjectsAndCpTp: boolean;
-    clearClassesAndStructure: boolean;
+    clearGradesAndAttendance: boolean;
+    clearStudentExtracurriculars: boolean;
+    clearCpTp: boolean;
+    clearStudents: boolean;
+    clearClassesAndMajors: boolean;
+    clearSubjects: boolean;
+    clearTeachingAssignments: boolean;
+    clearActivities: boolean;
     clearNonAdminTeachers: boolean;
   }) => Promise<{
     archiveId: number | null;
     deletedStudents: number;
     deletedGrades: number;
     deletedExtras: number;
+    deletedCps: number;
+    deletedTps: number;
     deletedSubjects: number;
     deletedClasses: number;
     deletedMajors: number;
+    deletedAssignments: number;
     deletedActivities: number;
     deletedMembers: number;
   }>;
+  onOpenPromotionModal?: () => void;
   onOpenSettings?: () => void;
 }
 
@@ -141,6 +159,36 @@ function slugPart(val: string): string {
     .replace(/\//g, '-')
     .replace(/[^a-zA-Z0-9_-]/g, '_')
     .replace(/_+/g, '_');
+}
+
+function sanitizeBackupFilename(rawName: string, ext: 'json' | 'csv'): string {
+  let cleaned = String(rawName || '').trim();
+  if (!cleaned) return '';
+  const extRegex = new RegExp(`\\.${ext}$`, 'i');
+  cleaned = cleaned.replace(extRegex, '').trim();
+  cleaned = cleaned
+    .replace(/[/\\?%*:|"<>]/g, '-')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s-]+|[.\s-]+$/g, '');
+  return cleaned ? `${cleaned}.${ext}` : '';
+}
+
+function buildBackupDownloadFilename(
+  academicYear: string,
+  semester: string,
+  ext: 'json' | 'csv',
+  customName?: string,
+  homeroomTag?: string
+): string {
+  const custom = sanitizeBackupFilename(customName || '', ext);
+  if (custom) return custom;
+  const dateTag = new Date().toISOString().slice(0, 10);
+  const yearSlug = slugPart(academicYear || 'TA');
+  const semSlug = slugPart(semester || 'Ganjil');
+  const classPrefix = homeroomTag ? `_${slugPart(homeroomTag)}` : '';
+  return ext === 'json'
+    ? `Backup_ERapor${classPrefix}_${yearSlug}_${semSlug}_${dateTag}.json`
+    : `Arsip_Murid_Nilai${classPrefix}_${yearSlug}_${semSlug}_${dateTag}.csv`;
 }
 
 function suggestNextPeriod(currentYear: string, currentSemester: string): {
@@ -160,6 +208,8 @@ function suggestNextPeriod(currentYear: string, currentSemester: string): {
 }
 
 export const BackupTab: React.FC<BackupTabProps> = ({
+  currentMember,
+  classes,
   schoolSettings,
   students,
   subjects,
@@ -176,9 +226,27 @@ export const BackupTab: React.FC<BackupTabProps> = ({
   onDeleteSemesterArchive,
   onTransitionSemester,
   onClearWorkspaceData,
+  onOpenPromotionModal,
   onOpenSettings,
 }) => {
   const { notifySuccess, notifyError } = useActionFeedback();
+  const isAdmin = currentMember.isAdmin;
+  const homeroomClassSet = new Set(currentMember.homeroomClassIds);
+  const homeroomClasses = classes.filter((c) => homeroomClassSet.has(c.id));
+  const homeroomLabelText = homeroomClasses.map((c) => c.name).join(', ') || 'Kelas Perwalian';
+  const defaultHomeroomSlug = !isAdmin ? homeroomClasses.map((c) => c.name).join('_') : '';
+
+  const scopedStudents = isAdmin
+    ? students
+    : students.filter(
+        (st) => st.classId !== null && st.classId !== undefined && homeroomClassSet.has(st.classId)
+      );
+  const scopedStudentIds = new Set(scopedStudents.map((st) => st.id));
+  const scopedGrades = isAdmin ? grades : grades.filter((g) => scopedStudentIds.has(g.studentId));
+  const scopedExtrasCount = isAdmin
+    ? extracurriculars.length
+    : extracurriculars.filter((e) => scopedStudentIds.has(e.studentId)).length;
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [archiveLabel, setArchiveLabel] = useState('');
@@ -206,31 +274,50 @@ export const BackupTab: React.FC<BackupTabProps> = ({
   const [confirmTransition, setConfirmTransition] = useState(false);
   const [transitioning, setTransitioning] = useState(false);
 
-  const [clearStudentsAndGrades, setClearStudentsAndGrades] = useState(true);
-  const [clearSubjectsAndCpTp, setClearSubjectsAndCpTp] = useState(true);
-  const [clearClassesAndStructure, setClearClassesAndStructure] = useState(true);
+  const [clearGradesAndAttendance, setClearGradesAndAttendance] = useState(true);
+  const [clearStudentExtracurriculars, setClearStudentExtracurriculars] = useState(true);
+  const [clearCpTp, setClearCpTp] = useState(true);
+  const [clearStudents, setClearStudents] = useState(false);
+  const [clearClassesAndMajors, setClearClassesAndMajors] = useState(false);
+  const [clearSubjects, setClearSubjects] = useState(false);
+  const [clearTeachingAssignments, setClearTeachingAssignments] = useState(false);
+  const [clearActivities, setClearActivities] = useState(false);
   const [clearNonAdminTeachers, setClearNonAdminTeachers] = useState(false);
   const [archiveBeforeClear, setArchiveBeforeClear] = useState(true);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [clearingData, setClearingData] = useState(false);
 
+  const previewJsonFilename = buildBackupDownloadFilename(
+    schoolSettings.academicYear,
+    schoolSettings.semester,
+    'json',
+    archiveLabel,
+    defaultHomeroomSlug
+  );
+
   const triggerJsonDownload = (
     snapshot: BackupFileShape,
     academicYear: string,
-    semester: string
-  ) => {
-    const dateTag = new Date().toISOString().slice(0, 10);
-    const yearSlug = slugPart(academicYear || 'TA');
-    const semSlug = slugPart(semester || 'Ganjil');
+    semester: string,
+    customName?: string
+  ): string => {
+    const fileName = buildBackupDownloadFilename(
+      academicYear,
+      semester,
+      'json',
+      customName,
+      defaultHomeroomSlug
+    );
     const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
       type: 'application/json;charset=utf-8;',
     });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `Backup_ERapor_${yearSlug}_${semSlug}_${dateTag}.json`;
+    link.download = fileName;
     link.click();
     URL.revokeObjectURL(url);
+    return fileName;
   };
 
   const handleSaveArchiveToServer = async () => {
@@ -238,10 +325,9 @@ export const BackupTab: React.FC<BackupTabProps> = ({
     setFeedback(null);
     try {
       await onSaveSemesterArchive(archiveLabel.trim() || undefined);
-      setArchiveLabel('');
       setFeedback({
         type: 'ok',
-        text: `Arsip backup untuk Tahun Pelajaran ${schoolSettings.academicYear} Semester ${schoolSettings.semester} berhasil disimpan ke server.`,
+        text: `Arsip backup "${archiveLabel.trim() || `${schoolSettings.academicYear} Semester ${schoolSettings.semester}`}" berhasil disimpan ke server.`,
       });
     } catch (err: unknown) {
       setFeedback({
@@ -258,10 +344,15 @@ export const BackupTab: React.FC<BackupTabProps> = ({
     setFeedback(null);
     try {
       const snapshot = await onDownloadBackup();
-      triggerJsonDownload(snapshot, schoolSettings.academicYear, schoolSettings.semester);
+      const fileName = triggerJsonDownload(
+        snapshot,
+        schoolSettings.academicYear,
+        schoolSettings.semester,
+        archiveLabel
+      );
       setFeedback({
         type: 'ok',
-        text: `File cadangan ${schoolSettings.academicYear} Semester ${schoolSettings.semester} berhasil diunduh (${snapshot.data.students.length} murid, ${snapshot.data.grades.length} entri nilai).`,
+        text: `File cadangan "${fileName}" berhasil diunduh (${snapshot.data.students.length} murid, ${snapshot.data.grades.length} entri nilai).`,
       });
     } catch (err: unknown) {
       setFeedback({
@@ -275,7 +366,7 @@ export const BackupTab: React.FC<BackupTabProps> = ({
 
   const handleExportFullCsv = () => {
     const gradeLookup = new Map<string, Grade>();
-    grades.forEach((g) => gradeLookup.set(`${g.studentId}-${g.subjectId}`, g));
+    scopedGrades.forEach((g) => gradeLookup.set(`${g.studentId}-${g.subjectId}`, g));
 
     const headers = [
       'Tahun Pelajaran',
@@ -306,7 +397,7 @@ export const BackupTab: React.FC<BackupTabProps> = ({
 
     const lines = [
       headers.map(escapeCsv).join(','),
-      ...students.map((st) =>
+      ...scopedStudents.map((st) =>
         [
           schoolSettings.academicYear,
           schoolSettings.semester,
@@ -330,19 +421,23 @@ export const BackupTab: React.FC<BackupTabProps> = ({
       ),
     ];
 
-    const dateTag = new Date().toISOString().slice(0, 10);
-    const yearSlug = slugPart(schoolSettings.academicYear || 'TA');
-    const semSlug = slugPart(schoolSettings.semester || 'Ganjil');
+    const fileName = buildBackupDownloadFilename(
+      schoolSettings.academicYear,
+      schoolSettings.semester,
+      'csv',
+      archiveLabel,
+      defaultHomeroomSlug
+    );
     const blob = new Blob(['\uFEFF' + lines.join('\n')], {
       type: 'text/csv;charset=utf-8;',
     });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `Arsip_Murid_Nilai_${yearSlug}_${semSlug}_${dateTag}.csv`;
+    link.download = fileName;
     link.click();
     URL.revokeObjectURL(url);
-    notifySuccess('File Rekap Excel (.csv) berhasil diunduh.');
+    notifySuccess(`File Rekap Excel "${fileName}" berhasil diunduh.`);
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -372,6 +467,30 @@ export const BackupTab: React.FC<BackupTabProps> = ({
         notifyError(msg);
         return;
       }
+      if (
+        !isAdmin &&
+        (parsed.scope === 'school' ||
+          (Array.isArray(parsed.data.members) && parsed.data.members.length > 0))
+      ) {
+        setParsedBackup(null);
+        setSelectedFileName('');
+        if (fileInputRef.current) fileInputRef.current.value = '';
+        const msg =
+          'File ini adalah cadangan penuh sekolah. Wali Kelas hanya dapat memulihkan file backup kelas perwaliannya sendiri.';
+        setFeedback({ type: 'err', text: msg });
+        notifyError(msg);
+        return;
+      }
+      if (isAdmin && parsed.scope === 'homeroom') {
+        setParsedBackup(null);
+        setSelectedFileName('');
+        if (fileInputRef.current) fileInputRef.current.value = '';
+        const msg =
+          'File ini adalah backup khusus per kelas (Wali Kelas). Gunakan akun Wali Kelas bersangkutan atau pilih file backup penuh sekolah.';
+        setFeedback({ type: 'err', text: msg });
+        notifyError(msg);
+        return;
+      }
       setSelectedFileName(file.name);
       setParsedBackup(parsed);
       notifySuccess(`File backup "${file.name}" siap dipulihkan.`);
@@ -397,7 +516,9 @@ export const BackupTab: React.FC<BackupTabProps> = ({
       if (fileInputRef.current) fileInputRef.current.value = '';
       setFeedback({
         type: 'ok',
-        text: `Pemulihan lengkap berhasil: ${summary.membersCount ?? 0} akun guru/admin, ${summary.classesCount ?? 0} kelas, ${summary.studentsCount} murid, ${summary.subjectsCount} mata pelajaran, ${summary.gradesCount} nilai, dan ${summary.extracurricularsCount} ekstrakurikuler dipulihkan sama persis seperti cadangan.`,
+        text: isAdmin
+          ? `Pemulihan lengkap berhasil: ${summary.membersCount ?? 0} akun guru/admin, ${summary.classesCount ?? 0} kelas, ${summary.studentsCount} murid, ${summary.subjectsCount} mata pelajaran, ${summary.gradesCount} nilai, dan ${summary.extracurricularsCount} ekstrakurikuler dipulihkan sama persis seperti cadangan.`
+          : `Pemulihan kelas ${homeroomLabelText} berhasil: ${summary.studentsCount} murid, ${summary.gradesCount} nilai, dan ${summary.extracurricularsCount} ekstrakurikuler dipulihkan tanpa memengaruhi akun atau kelas lain.`,
       });
     } catch (err: unknown) {
       setFeedback({
@@ -414,7 +535,16 @@ export const BackupTab: React.FC<BackupTabProps> = ({
     setFeedback(null);
     try {
       const res = await onDownloadSemesterArchive(item.id);
-      triggerJsonDownload(res.snapshot, res.academicYear, res.semester);
+      const fileName = triggerJsonDownload(
+        res.snapshot,
+        res.academicYear,
+        res.semester,
+        res.label || item.label
+      );
+      setFeedback({
+        type: 'ok',
+        text: `File arsip "${fileName}" berhasil diunduh.`,
+      });
     } catch (err: unknown) {
       setFeedback({
         type: 'err',
@@ -433,7 +563,9 @@ export const BackupTab: React.FC<BackupTabProps> = ({
       setConfirmRestoreArchiveId(null);
       setFeedback({
         type: 'ok',
-        text: `Arsip ${item.academicYear} Semester ${item.semester} berhasil dipulihkan (${summary.membersCount ?? 0} akun guru/admin, ${summary.studentsCount} murid, ${summary.gradesCount} entri nilai).`,
+        text: isAdmin
+          ? `Arsip ${item.academicYear} Semester ${item.semester} berhasil dipulihkan (${summary.membersCount ?? 0} akun guru/admin, ${summary.studentsCount} murid, ${summary.gradesCount} entri nilai).`
+          : `Arsip ${item.academicYear} Semester ${item.semester} untuk kelas ${homeroomLabelText} berhasil dipulihkan (${summary.studentsCount} murid, ${summary.gradesCount} entri nilai) tanpa memengaruhi akun atau kelas lain.`,
       });
     } catch (err: unknown) {
       setFeedback({
@@ -497,9 +629,25 @@ export const BackupTab: React.FC<BackupTabProps> = ({
   };
 
   const hasClearScopeSelected =
-    clearStudentsAndGrades ||
-    clearSubjectsAndCpTp ||
-    clearClassesAndStructure ||
+    clearGradesAndAttendance ||
+    clearStudentExtracurriculars ||
+    clearCpTp ||
+    clearStudents ||
+    clearClassesAndMajors ||
+    clearSubjects ||
+    clearTeachingAssignments ||
+    clearActivities ||
+    clearNonAdminTeachers;
+
+  const allClearSelected =
+    clearGradesAndAttendance &&
+    clearStudentExtracurriculars &&
+    clearCpTp &&
+    clearStudents &&
+    clearClassesAndMajors &&
+    clearSubjects &&
+    clearTeachingAssignments &&
+    clearActivities &&
     clearNonAdminTeachers;
 
   const handleClearWorkspace = async (e: React.FormEvent) => {
@@ -510,28 +658,48 @@ export const BackupTab: React.FC<BackupTabProps> = ({
     try {
       const res = await onClearWorkspaceData({
         archiveBeforeClear,
-        clearStudentsAndGrades,
-        clearSubjectsAndCpTp,
-        clearClassesAndStructure,
+        clearGradesAndAttendance,
+        clearStudentExtracurriculars,
+        clearCpTp,
+        clearStudents,
+        clearClassesAndMajors,
+        clearSubjects,
+        clearTeachingAssignments,
+        clearActivities,
         clearNonAdminTeachers,
       });
       setConfirmClearAll(false);
       const summaryParts: string[] = [];
-      if (clearStudentsAndGrades) {
+      if (clearGradesAndAttendance && !clearStudents) {
+        summaryParts.push(`${res.deletedGrades} nilai rapor & absensi/catatan direset`);
+      }
+      if (clearStudentExtracurriculars && !clearStudents) {
+        summaryParts.push(`${res.deletedExtras} nilai eskul murid`);
+      }
+      if (clearCpTp && !clearSubjects) {
+        summaryParts.push(`${res.deletedCps} CP & ${res.deletedTps} TP`);
+      }
+      if (clearStudents) {
         summaryParts.push(
-          `${res.deletedStudents} murid & ${res.deletedGrades} nilai`
+          `${res.deletedStudents} murid, ${res.deletedGrades} nilai & ${res.deletedExtras} eskul murid`
         );
       }
-      if (clearSubjectsAndCpTp) {
+      if (clearClassesAndMajors) {
+        summaryParts.push(
+          `${res.deletedClasses} kelas & ${res.deletedMajors} jurusan`
+        );
+      }
+      if (clearSubjects) {
         summaryParts.push(`${res.deletedSubjects} mapel beserta CP/TP`);
       }
-      if (clearClassesAndStructure) {
-        summaryParts.push(
-          `${res.deletedClasses} kelas, ${res.deletedMajors} konsentrasi keahlian, & ${res.deletedActivities} eskul`
-        );
+      if (clearTeachingAssignments) {
+        summaryParts.push(`${res.deletedAssignments} penugasan mengajar/wali/pembina`);
+      }
+      if (clearActivities) {
+        summaryParts.push(`${res.deletedActivities} master eskul`);
       }
       if (clearNonAdminTeachers) {
-        summaryParts.push(`${res.deletedMembers} guru non-admin`);
+        summaryParts.push(`${res.deletedMembers} akun guru non-admin`);
       }
       const archiveNote = res.archiveId
         ? ' Arsip cadangan otomatis telah disimpan di daftar Section 3.'
@@ -555,10 +723,14 @@ export const BackupTab: React.FC<BackupTabProps> = ({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-950">
-            Backup &amp; Restore Data Per Semester
+            {isAdmin
+              ? 'Backup & Restore Data Per Semester'
+              : `Backup & Restore Kelas (${homeroomLabelText})`}
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Simpan arsip cadangan terpisah setiap selesai mengisi semester agar data tiap Tahun Pelajaran tetap tersimpan aman dan rapi.
+            {isAdmin
+              ? 'Simpan arsip cadangan terpisah setiap selesai mengisi semester agar data tiap Tahun Pelajaran tetap tersimpan aman dan rapi.'
+              : `Simpan dan buka kembali arsip semester khusus kelas perwalian Anda (${homeroomLabelText}). Akun Admin, wali kelas lain, guru mapel, serta data kelas lain tetap aman dan tidak berubah.`}
           </p>
         </div>
 
@@ -573,7 +745,7 @@ export const BackupTab: React.FC<BackupTabProps> = ({
               Semester {schoolSettings.semester}
             </span>
           </div>
-          {onOpenSettings && (
+          {isAdmin && onOpenSettings && (
             <button
               type="button"
               onClick={onOpenSettings}
@@ -588,9 +760,11 @@ export const BackupTab: React.FC<BackupTabProps> = ({
       {/* Ringkasan Isi Database Saat Ini */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs font-medium text-slate-500">Murid</div>
+          <div className="text-xs font-medium text-slate-500">
+            {isAdmin ? 'Murid' : 'Murid Perwalian'}
+          </div>
           <div className="text-xl font-bold font-mono tabular-nums text-slate-950 mt-1">
-            {students.length}
+            {scopedStudents.length}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
@@ -600,19 +774,25 @@ export const BackupTab: React.FC<BackupTabProps> = ({
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs font-medium text-slate-500">Elemen/CP · TP</div>
+          <div className="text-xs font-medium text-slate-500">
+            {isAdmin ? 'Elemen/CP · TP' : 'Ekstrakurikuler Kelas'}
+          </div>
           <div className="text-xl font-bold font-mono tabular-nums text-slate-950 mt-1">
-            {learningCompetencies.length} · {learningObjectives.length}
+            {isAdmin
+              ? `${learningCompetencies.length} · ${learningObjectives.length}`
+              : scopedExtrasCount}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="text-xs font-medium text-slate-500">Entri Nilai</div>
           <div className="text-xl font-bold font-mono tabular-nums text-slate-950 mt-1">
-            {grades.length}
+            {scopedGrades.length}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs font-medium text-slate-500">Arsip Semester Tersimpan</div>
+          <div className="text-xs font-medium text-slate-500">
+            {isAdmin ? 'Arsip Semester Tersimpan' : 'Arsip Kelas Saya'}
+          </div>
           <div className="text-xl font-bold font-mono tabular-nums text-slate-950 mt-1">
             {semesterBackups.length}
           </div>
@@ -644,21 +824,34 @@ export const BackupTab: React.FC<BackupTabProps> = ({
               1. Backup Semester Aktif ({schoolSettings.academicYear} · {schoolSettings.semester})
             </h2>
             <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-              Simpan arsip lengkap (identitas sekolah, akun guru/wali/pembina/admin, penugasan mengajar, kelas, jurusan, mapel, CP/TP, murid, nilai, &amp; eskul) langsung ke server atau unduh file JSON.
+              {isAdmin
+                ? 'Simpan arsip lengkap (identitas sekolah, akun guru/wali/pembina/admin, penugasan mengajar, kelas, jurusan, mapel, CP/TP, murid, nilai, & eskul) langsung ke server atau unduh file JSON.'
+                : `Simpan arsip khusus kelas perwalian Anda (${homeroomLabelText}: biodata murid, absensi, catatan wali, nilai, & ekstrakurikuler) ke server pribadi Anda atau unduh sebagai file JSON.`}
             </p>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Label / Catatan Arsip (Opsional)
+            <label htmlFor="backup-name-input" className="block text-xs font-semibold text-slate-700 mb-1">
+              Nama Backup / Label Arsip (Opsional)
             </label>
             <input
+              id="backup-name-input"
               type="text"
               value={archiveLabel}
               onChange={(e) => setArchiveLabel(e.target.value)}
-              placeholder={`Contoh: Rapor Akhir ${schoolSettings.academicYear} ${schoolSettings.semester}`}
+              placeholder={
+                isAdmin
+                  ? `Contoh: Rapor Akhir ${schoolSettings.academicYear} ${schoolSettings.semester}`
+                  : `Contoh: Rapor ${homeroomLabelText} ${schoolSettings.academicYear} ${schoolSettings.semester}`
+              }
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-800"
             />
+            <p className="text-[11px] text-slate-500 mt-1.5">
+              Nama file unduhan:{' '}
+              <span className="font-mono font-semibold text-slate-700 break-all">
+                {previewJsonFilename}
+              </span>
+            </p>
           </div>
 
           <div className="space-y-2.5 pt-1">
@@ -688,7 +881,7 @@ export const BackupTab: React.FC<BackupTabProps> = ({
               <button
                 type="button"
                 onClick={handleExportFullCsv}
-                disabled={students.length === 0}
+                disabled={scopedStudents.length === 0}
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-300 disabled:opacity-60 rounded-lg transition-colors"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -703,8 +896,18 @@ export const BackupTab: React.FC<BackupTabProps> = ({
           <div>
             <h2 className="text-base font-bold text-slate-950">2. Pulihkan dari File (.json)</h2>
             <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-              Pilih file cadangan{' '}
-              <span className="font-mono font-semibold text-slate-800">.json</span> dari semester mana pun untuk mengembalikan data tersebut ke ruang kerja aktif.
+              {isAdmin ? (
+                <>
+                  Pilih file cadangan{' '}
+                  <span className="font-mono font-semibold text-slate-800">.json</span> dari semester mana pun untuk mengembalikan data tersebut ke ruang kerja aktif.
+                </>
+              ) : (
+                <>
+                  Pilih file cadangan{' '}
+                  <span className="font-mono font-semibold text-slate-800">.json</span> milik kelas{' '}
+                  <span className="font-semibold text-slate-800">{homeroomLabelText}</span> untuk membuka kembali data semester tersebut tanpa mengubah akun atau kelas lain.
+                </>
+              )}
             </p>
           </div>
 
@@ -750,19 +953,32 @@ export const BackupTab: React.FC<BackupTabProps> = ({
                     {parsedBackup.data.schoolSettings?.semester || '-'}
                   </span>
                 </div>
-                <div>
-                  Akun Guru &amp; Admin:{' '}
-                  <span className="font-mono font-semibold text-slate-900">
-                    {parsedBackup.data.members?.length ?? 0} akun
-                  </span>
-                </div>
-                <div>
-                  Kelas / Jurusan:{' '}
-                  <span className="font-mono font-semibold text-slate-900">
-                    {parsedBackup.data.classes?.length ?? 0} /{' '}
-                    {parsedBackup.data.majors?.length ?? 0}
-                  </span>
-                </div>
+                {isAdmin ? (
+                  <>
+                    <div>
+                      Akun Guru &amp; Admin:{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {parsedBackup.data.members?.length ?? 0} akun
+                      </span>
+                    </div>
+                    <div>
+                      Kelas / Jurusan:{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {parsedBackup.data.classes?.length ?? 0} /{' '}
+                        {parsedBackup.data.majors?.length ?? 0}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="col-span-2">
+                    Kelas dalam File:{' '}
+                    <span className="font-semibold text-slate-900">
+                      {parsedBackup.homeroomClassNames?.join(', ') ||
+                        parsedBackup.data.classes?.map((c) => c.name).join(', ') ||
+                        homeroomLabelText}
+                    </span>
+                  </div>
+                )}
                 <div>
                   Murid:{' '}
                   <span className="font-mono font-semibold text-slate-900">
@@ -775,20 +991,24 @@ export const BackupTab: React.FC<BackupTabProps> = ({
                     {parsedBackup.data.subjects.length} / {parsedBackup.data.grades?.length ?? 0}
                   </span>
                 </div>
-                <div>
-                  Elemen/CP &amp; TP:{' '}
-                  <span className="font-mono font-semibold text-slate-900">
-                    {parsedBackup.data.learningCompetencies?.length ?? 0} CP ·{' '}
-                    {parsedBackup.data.learningObjectives?.length ?? 0} TP
-                  </span>
-                </div>
-                <div>
-                  Penugasan &amp; Eskul:{' '}
-                  <span className="font-mono font-semibold text-slate-900">
-                    {parsedBackup.data.teachingAssignments?.length ?? 0} tugas ·{' '}
-                    {parsedBackup.data.extracurricularActivities?.length ?? 0} eskul
-                  </span>
-                </div>
+                {isAdmin && (
+                  <>
+                    <div>
+                      Elemen/CP &amp; TP:{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {parsedBackup.data.learningCompetencies?.length ?? 0} CP ·{' '}
+                        {parsedBackup.data.learningObjectives?.length ?? 0} TP
+                      </span>
+                    </div>
+                    <div>
+                      Penugasan &amp; Eskul:{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {parsedBackup.data.teachingAssignments?.length ?? 0} tugas ·{' '}
+                        {parsedBackup.data.extracurricularActivities?.length ?? 0} eskul
+                      </span>
+                    </div>
+                  </>
+                )}
               </div>
 
               <label className="flex items-start gap-2 pt-2 border-t border-slate-200 text-xs text-slate-700 cursor-pointer">
@@ -799,7 +1019,9 @@ export const BackupTab: React.FC<BackupTabProps> = ({
                   className="mt-0.5 rounded border-slate-300 text-blue-800"
                 />
                 <span>
-                  Saya mengerti seluruh data aktif saat ini akan diganti dengan data dari file backup di atas.
+                  {isAdmin
+                    ? 'Saya mengerti seluruh data aktif saat ini akan diganti dengan data dari file backup di atas.'
+                    : `Saya mengerti data murid, nilai, absensi, catatan, dan eskul pada kelas ${homeroomLabelText} akan diganti dengan isi file backup ini (akun dan kelas lain tetap aman).`}
                 </span>
               </label>
 
@@ -824,7 +1046,9 @@ export const BackupTab: React.FC<BackupTabProps> = ({
             3. Daftar Arsip Backup Per Semester (Tersimpan di Database)
           </h2>
           <p className="text-xs text-slate-600 mt-0.5">
-            Setiap arsip semester dapat diunduh ulang sebagai file .json atau dipulihkan kapan saja.
+            {isAdmin
+              ? 'Setiap arsip semester dapat diunduh ulang sebagai file .json atau dipulihkan kapan saja.'
+              : `Menampilkan arsip semester pribadi milik Anda untuk kelas ${homeroomLabelText}.`}
           </p>
         </div>
 
@@ -943,11 +1167,13 @@ export const BackupTab: React.FC<BackupTabProps> = ({
         </div>
       </div>
 
-      {/* Bagian 4: Transisi Semester / Tahun Pelajaran Baru */}
-      <form
-        onSubmit={handleStartNewSemester}
-        className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
-      >
+      {isAdmin && (
+        <>
+          {/* Bagian 4: Transisi Semester / Tahun Pelajaran Baru */}
+          <form
+            onSubmit={handleStartNewSemester}
+            className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+          >
         <div className="flex items-start gap-3">
           <CalendarClock className="w-5 h-5 text-blue-800 shrink-0 mt-0.5" />
           <div>
@@ -1046,7 +1272,20 @@ export const BackupTab: React.FC<BackupTabProps> = ({
           </label>
         </div>
 
-        <div className="pt-2 flex justify-end">
+        <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+          {onOpenPromotionModal ? (
+            <button
+              type="button"
+              onClick={onOpenPromotionModal}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors"
+            >
+              <GraduationCap className="w-4 h-4" />
+              Proses Kenaikan Kelas Otomatis (X → XI → XII)
+            </button>
+          ) : (
+            <div />
+          )}
+
           <button
             type="submit"
             disabled={!confirmTransition || transitioning}
@@ -1081,80 +1320,150 @@ export const BackupTab: React.FC<BackupTabProps> = ({
           <button
             type="button"
             onClick={() => {
-              const allChecked =
-                clearStudentsAndGrades &&
-                clearSubjectsAndCpTp &&
-                clearClassesAndStructure &&
-                clearNonAdminTeachers;
-              const nextVal = !allChecked;
-              setClearStudentsAndGrades(nextVal);
-              setClearSubjectsAndCpTp(nextVal);
-              setClearClassesAndStructure(nextVal);
+              const nextVal = !allClearSelected;
+              setClearGradesAndAttendance(nextVal);
+              setClearStudentExtracurriculars(nextVal);
+              setClearCpTp(nextVal);
+              setClearStudents(nextVal);
+              setClearClassesAndMajors(nextVal);
+              setClearSubjects(nextVal);
+              setClearTeachingAssignments(nextVal);
+              setClearActivities(nextVal);
               setClearNonAdminTeachers(nextVal);
             }}
             className="text-xs font-semibold text-red-700 hover:underline shrink-0"
           >
-            {clearStudentsAndGrades &&
-            clearSubjectsAndCpTp &&
-            clearClassesAndStructure &&
-            clearNonAdminTeachers
-              ? 'Batal Pilih Semua'
-              : 'Pilih Semua Data'}
+            {allClearSelected ? 'Batal Pilih Semua' : 'Pilih Semua Data'}
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
-          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={clearStudentsAndGrades}
-              onChange={(e) => setClearStudentsAndGrades(e.target.checked)}
-              className="mt-0.5 rounded border-slate-300 text-red-700"
-            />
-            <span>
-              <strong className="block text-slate-950">Murid, Nilai &amp; Absensi</strong>
-              Menghapus seluruh daftar murid, nilai rapor, catatan wali kelas, absensi, dan nilai ekstrakurikuler.
-            </span>
-          </label>
+        <div className="space-y-3 pt-1">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            Data Isian Semester (Data Murid &amp; Mapel Tetap Dipertahankan)
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-blue-200 bg-blue-50/40 text-xs text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={clearGradesAndAttendance}
+                onChange={(e) => setClearGradesAndAttendance(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-red-700"
+              />
+              <span>
+                <strong className="block text-slate-950">Nilai Rapor, Absensi &amp; Catatan</strong>
+                Mengosongkan seluruh nilai rapor, sakit/izin/alpha, catatan wali &amp; status publikasi (data murid tetap ada).
+              </span>
+            </label>
 
-          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={clearSubjectsAndCpTp}
-              onChange={(e) => setClearSubjectsAndCpTp(e.target.checked)}
-              className="mt-0.5 rounded border-slate-300 text-red-700"
-            />
-            <span>
-              <strong className="block text-slate-950">Mata Pelajaran, Elemen, CP &amp; TP</strong>
-              Menghapus seluruh daftar mata pelajaran beserta Capaian Pembelajaran dan Tujuan Pembelajaran.
-            </span>
-          </label>
+            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-blue-200 bg-blue-50/40 text-xs text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={clearCpTp}
+                onChange={(e) => setClearCpTp(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-red-700"
+              />
+              <span>
+                <strong className="block text-slate-950">Elemen, CP &amp; TP</strong>
+                Mengosongkan daftar Elemen, Capaian Pembelajaran, dan Tujuan Pembelajaran (daftar mapel tetap ada).
+              </span>
+            </label>
 
-          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={clearClassesAndStructure}
-              onChange={(e) => setClearClassesAndStructure(e.target.checked)}
-              className="mt-0.5 rounded border-slate-300 text-red-700"
-            />
-            <span>
-              <strong className="block text-slate-950">Kelas, Konsentrasi Keahlian &amp; Master Eskul</strong>
-              Menghapus daftar rombel kelas, konsentrasi keahlian, dan master kegiatan ekstrakurikuler.
-            </span>
-          </label>
+            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-blue-200 bg-blue-50/40 text-xs text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={clearStudentExtracurriculars}
+                onChange={(e) => setClearStudentExtracurriculars(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-red-700"
+              />
+              <span>
+                <strong className="block text-slate-950">Nilai Ekstrakurikuler Murid</strong>
+                Mengosongkan nilai &amp; predikat eskul tiap murid (data murid &amp; master eskul tetap ada).
+              </span>
+            </label>
+          </div>
 
-          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={clearNonAdminTeachers}
-              onChange={(e) => setClearNonAdminTeachers(e.target.checked)}
-              className="mt-0.5 rounded border-slate-300 text-red-700"
-            />
-            <span>
-              <strong className="block text-slate-950">Daftar Guru Non-Admin &amp; Penugasan</strong>
-              Menghapus daftar guru mapel/wali/pembina non-admin serta penugasan mengajarnya (Admin tetap aman).
-            </span>
-          </label>
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 pt-2">
+            Data Master &amp; Struktur (Opsional — Centang Jika Ingin Menghapus)
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={clearStudents}
+                onChange={(e) => setClearStudents(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-red-700"
+              />
+              <span>
+                <strong className="block text-slate-950">Data Murid (Biodata Siswa)</strong>
+                Menghapus seluruh daftar biodata murid beserta nilai, absensi, dan nilai eskulnya.
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={clearClassesAndMajors}
+                onChange={(e) => setClearClassesAndMajors(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-red-700"
+              />
+              <span>
+                <strong className="block text-slate-950">Kelas beserta Jurusan (Konsentrasi Keahlian)</strong>
+                Menghapus seluruh daftar rombel kelas dan konsentrasi keahlian/jurusan.
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={clearSubjects}
+                onChange={(e) => setClearSubjects(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-red-700"
+              />
+              <span>
+                <strong className="block text-slate-950">Data Mata Pelajaran</strong>
+                Menghapus seluruh daftar mata pelajaran beserta CP/TP dan nilai mapel terkait.
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={clearTeachingAssignments}
+                onChange={(e) => setClearTeachingAssignments(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-red-700"
+              />
+              <span>
+                <strong className="block text-slate-950">Penugasan (Guru Mapel, Wali Kelas &amp; Pembina)</strong>
+                Mengosongkan penugasan mengajar guru mapel, wali kelas pada rombel, serta pembina eskul tanpa menghapus akun guru.
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={clearActivities}
+                onChange={(e) => setClearActivities(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-red-700"
+              />
+              <span>
+                <strong className="block text-slate-950">Master Kegiatan Ekstrakurikuler</strong>
+                Menghapus daftar master kegiatan ekstrakurikuler sekolah.
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={clearNonAdminTeachers}
+                onChange={(e) => setClearNonAdminTeachers(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-red-700"
+              />
+              <span>
+                <strong className="block text-slate-950">Daftar Akun Guru Non-Admin</strong>
+                Menghapus daftar akun guru/wali/pembina non-admin (akun Admin aktif tetap aman).
+              </span>
+            </label>
+          </div>
         </div>
 
         <div className="space-y-2.5 pt-2 border-t border-red-100">
@@ -1194,6 +1503,8 @@ export const BackupTab: React.FC<BackupTabProps> = ({
           </button>
         </div>
       </form>
+        </>
+      )}
     </div>
   );
 };

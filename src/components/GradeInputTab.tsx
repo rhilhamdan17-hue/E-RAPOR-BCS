@@ -21,8 +21,10 @@ import {
   getScoreBandInfo,
 } from '../types/rapor';
 import { useActionFeedback } from '../context/ActionFeedbackContext';
+import { PortalRoleMode } from './AuthPortal';
 
 interface GradeInputTabProps {
+  activeRoleView?: PortalRoleMode;
   currentMember: CurrentMember;
   classes: SchoolClass[];
   students: Student[];
@@ -30,6 +32,8 @@ interface GradeInputTabProps {
   learningCompetencies: LearningCompetency[];
   learningObjectives: LearningObjective[];
   grades: Grade[];
+  initialClassId?: number;
+  initialSubjectId?: number;
   onSaveGrades: (items: Grade[]) => Promise<void>;
   onOpenCpTp?: (subjectId: number) => void;
 }
@@ -55,6 +59,7 @@ function parseIdArray(raw?: string): number[] {
 }
 
 export const GradeInputTab: React.FC<GradeInputTabProps> = ({
+  activeRoleView,
   currentMember,
   classes,
   students,
@@ -62,12 +67,33 @@ export const GradeInputTab: React.FC<GradeInputTabProps> = ({
   learningCompetencies,
   learningObjectives,
   grades,
+  initialClassId,
+  initialSubjectId,
   onSaveGrades,
   onOpenCpTp,
 }) => {
   const { notifySuccess } = useActionFeedback();
-  const [selectedClassId, setSelectedClassId] = useState<number>(classes[0]?.id ?? 0);
-  const [selectedSubjectId, setSelectedSubjectId] = useState<number>(subjects[0]?.id ?? 0);
+
+  const availableClasses = useMemo(() => {
+    if (currentMember.isAdmin) return classes;
+    if (activeRoleView === 'wali') {
+      const homeroomOnly = classes.filter((c) => currentMember.homeroomClassIds.includes(c.id));
+      return homeroomOnly.length > 0 ? homeroomOnly : classes;
+    }
+    const editable = classes.filter(
+      (c) =>
+        currentMember.homeroomClassIds.includes(c.id) ||
+        currentMember.assignments.some((a) => a.classId === c.id)
+    );
+    return editable.length > 0 ? editable : classes;
+  }, [classes, currentMember, activeRoleView]);
+
+  const [selectedClassId, setSelectedClassId] = useState<number>(
+    initialClassId || availableClasses[0]?.id || 0
+  );
+  const [selectedSubjectId, setSelectedSubjectId] = useState<number>(
+    initialSubjectId || subjects[0]?.id || 0
+  );
   const [rows, setRows] = useState<Record<number, EditableRow>>({});
   const [expandedStudentTpId, setExpandedStudentTpId] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -75,10 +101,20 @@ export const GradeInputTab: React.FC<GradeInputTabProps> = ({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
-    if (classes.length > 0 && !classes.some((c) => c.id === selectedClassId)) {
-      setSelectedClassId(classes[0].id);
+    if (initialClassId && availableClasses.some((c) => c.id === initialClassId)) {
+      setSelectedClassId(initialClassId);
     }
-  }, [classes, selectedClassId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialClassId]);
+
+  useEffect(() => {
+    if (
+      availableClasses.length > 0 &&
+      !availableClasses.some((c) => c.id === selectedClassId)
+    ) {
+      setSelectedClassId(availableClasses[0].id);
+    }
+  }, [availableClasses, selectedClassId]);
 
   const classSubjects = useMemo(() => {
     if (currentMember.isAdmin) return subjects;
@@ -93,6 +129,13 @@ export const GradeInputTab: React.FC<GradeInputTabProps> = ({
   }, [subjects, currentMember, selectedClassId]);
 
   useEffect(() => {
+    if (initialSubjectId && classSubjects.some((s) => s.id === initialSubjectId)) {
+      setSelectedSubjectId(initialSubjectId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSubjectId]);
+
+  useEffect(() => {
     if (
       classSubjects.length > 0 &&
       !classSubjects.some((s) => s.id === selectedSubjectId)
@@ -101,16 +144,32 @@ export const GradeInputTab: React.FC<GradeInputTabProps> = ({
     }
   }, [classSubjects, selectedSubjectId]);
 
-  const activeClass = classes.find((c) => c.id === selectedClassId);
+  const activeClass = availableClasses.find((c) => c.id === selectedClassId);
   const activeSubject = classSubjects.find((s) => s.id === selectedSubjectId);
 
   const canEditSelected = useMemo(() => {
     if (!activeSubject || !activeClass) return false;
     if (currentMember.isAdmin) return true;
+    if (currentMember.homeroomClassIds.includes(activeClass.id)) return true;
     return currentMember.assignments.some(
       (a) => a.subjectId === activeSubject.id && a.classId === activeClass.id
     );
   }, [currentMember, activeSubject, activeClass]);
+
+  const canManageCpTp = useMemo(() => {
+    if (!activeSubject) return false;
+    if (currentMember.isAdmin) return true;
+    return currentMember.assignments.some((a) => a.subjectId === activeSubject.id);
+  }, [currentMember, activeSubject]);
+
+  const isHomeroomRepairMode = useMemo(() => {
+    if (!activeClass || !activeSubject || currentMember.isAdmin) return false;
+    const isHomeroom = currentMember.homeroomClassIds.includes(activeClass.id);
+    const isAssignedTeacher = currentMember.assignments.some(
+      (a) => a.subjectId === activeSubject.id && a.classId === activeClass.id
+    );
+    return isHomeroom && (activeRoleView === 'wali' || !isAssignedTeacher);
+  }, [activeClass, activeSubject, currentMember, activeRoleView]);
 
   const classStudents = useMemo(
     () => students.filter((s) => s.classId === selectedClassId),
@@ -372,7 +431,7 @@ export const GradeInputTab: React.FC<GradeInputTabProps> = ({
     }
   };
 
-  if (classes.length === 0 || subjects.length === 0) {
+  if (availableClasses.length === 0 || subjects.length === 0) {
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-600">
         Belum ada kelas atau mata pelajaran yang ditugaskan untuk akun Anda.
@@ -386,10 +445,12 @@ export const GradeInputTab: React.FC<GradeInputTabProps> = ({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5">
         <div>
           <p className="text-xs font-semibold text-blue-800">
-            Tahap 2 dari 2 · Input 1 Nilai Akhir Rapor &amp; Deskripsi CP/TP Otomatis
+            {isHomeroomRepairMode
+              ? 'Wali Kelas · Perbaikan & Penyesuaian Nilai Akhir Rapor'
+              : 'Tahap 2 dari 2 · Input 1 Nilai Akhir Rapor & Deskripsi CP/TP Otomatis'}
           </p>
           <h1 className="text-2xl font-bold tracking-tight text-slate-950 mt-0.5">
-            Input Nilai Akhir Rapor
+            {isHomeroomRepairMode ? 'Perbaikan & Input Nilai Rapor' : 'Input Nilai Akhir Rapor'}
           </h1>
           <p className="text-sm text-slate-600 mt-1">
             &lt; 75: Perlu Bimbingan · 75–79: Cukup · 80–89: Baik · 90–100: Sangat Baik
@@ -398,7 +459,7 @@ export const GradeInputTab: React.FC<GradeInputTabProps> = ({
 
         {canEditSelected && (
           <div className="flex flex-wrap items-center gap-2.5">
-            {onOpenCpTp && activeSubject && (
+            {onOpenCpTp && canManageCpTp && activeSubject && (
               <button
                 type="button"
                 onClick={() => onOpenCpTp(activeSubject.id)}
@@ -442,7 +503,7 @@ export const GradeInputTab: React.FC<GradeInputTabProps> = ({
               onChange={(e) => setSelectedClassId(Number(e.target.value))}
               className="px-3.5 py-2 text-sm font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-800 min-w-[160px]"
             >
-              {classes.map((cls) => (
+              {availableClasses.map((cls) => (
                 <option key={cls.id} value={cls.id}>
                   Kelas {cls.name} ({cls.phase})
                 </option>
@@ -504,7 +565,7 @@ export const GradeInputTab: React.FC<GradeInputTabProps> = ({
               </p>
             </div>
           </div>
-          {onOpenCpTp && canEditSelected && (
+          {onOpenCpTp && canManageCpTp && (
             <button
               type="button"
               onClick={() => onOpenCpTp(activeSubject.id)}

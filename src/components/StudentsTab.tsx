@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Eye, EyeOff, Pencil, Plus, Search, Trash2, Upload, X } from 'lucide-react';
+import { Eye, EyeOff, GraduationCap, Pencil, Plus, Search, Trash2, Upload, X } from 'lucide-react';
 import { CurrentMember, SchoolClass, Student } from '../types/rapor';
 
 interface StudentsTabProps {
@@ -11,6 +11,7 @@ interface StudentsTabProps {
   onDeleteStudent: (id: number) => Promise<void>;
   onBatchImport: (rows: Array<Record<string, string>>) => Promise<void>;
   onOpenStudentReport: (studentId: number) => void;
+  onOpenPromotionModal?: () => void;
 }
 
 const EMPTY_FORM = {
@@ -38,6 +39,7 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
   onDeleteStudent,
   onBatchImport,
   onOpenStudentReport,
+  onOpenPromotionModal,
 }) => {
   const [search, setSearch] = useState('');
   const [classFilter, setClassFilter] = useState<number | 'all'>('all');
@@ -196,6 +198,16 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
         </div>
         {canManageAnyClass && (
           <div className="flex flex-wrap items-center gap-2.5">
+            {currentMember.isAdmin && onOpenPromotionModal && (
+              <button
+                type="button"
+                onClick={onOpenPromotionModal}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <GraduationCap className="w-3.5 h-3.5" />
+                Kenaikan Kelas Otomatis
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

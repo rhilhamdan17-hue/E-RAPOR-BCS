@@ -182,12 +182,34 @@ export interface SemesterBackupSummary {
   academicYear: string;
   semester: string;
   label: string;
+  scope?: 'school' | 'homeroom';
   studentsCount: number;
   subjectsCount: number;
   gradesCount: number;
   extracurricularsCount: number;
   createdByEmail: string;
   createdAt: string;
+}
+
+export interface Alumni {
+  id: number;
+  schoolId: number;
+  nis: string;
+  nisn: string;
+  fullName: string;
+  gender: 'L' | 'P' | string;
+  birthPlace: string;
+  birthDate: string;
+  religion: string;
+  lastClassName: string;
+  majorName: string;
+  graduationYear: string;
+  graduationStatus: string;
+  parentName: string;
+  address: string;
+  phone: string;
+  notes: string;
+  graduatedAt: string;
 }
 
 export interface WorkspaceData {
@@ -202,6 +224,7 @@ export interface WorkspaceData {
   members: SchoolMember[];
   teachingAssignments: TeachingAssignment[];
   students: Student[];
+  alumni?: Alumni[];
   subjects: Subject[];
   learningCompetencies: LearningCompetency[];
   learningObjectives: LearningObjective[];
@@ -209,6 +232,32 @@ export interface WorkspaceData {
   extracurricularActivities: ExtracurricularActivity[];
   extracurriculars: Extracurricular[];
   semesterBackups?: SemesterBackupSummary[];
+}
+
+export interface ClassPromotionRuleInput {
+  sourceClassId: number;
+  action: 'existing' | 'create' | 'keep' | 'graduate_alumni' | 'graduate_delete';
+  targetClassId?: number;
+  targetClassName?: string;
+  targetPhase?: string;
+}
+
+export interface PromoteStudentsRequest {
+  rules: ClassPromotionRuleInput[];
+  excludedStudentIds: number[];
+  archiveBeforePromote: boolean;
+  archiveLabel?: string;
+  resetGradesAndAttendance: boolean;
+}
+
+export interface PromoteStudentsResponse {
+  archiveId: number | null;
+  promotedCount: number;
+  stayedCount: number;
+  graduatedCount: number;
+  createdClassesCount: number;
+  createdClassNames: string[];
+  resetEntriesCount: number;
 }
 
 export interface PublicReportData {

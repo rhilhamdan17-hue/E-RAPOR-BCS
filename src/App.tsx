@@ -8,6 +8,7 @@ import {
   ClipboardList,
   DatabaseBackup,
   FileSpreadsheet,
+  GraduationCap,
   Layers,
   LayoutDashboard,
   ListChecks,
@@ -38,9 +39,14 @@ import { CoverPrintTab } from './components/CoverPrintTab';
 import { SettingsTab } from './components/SettingsTab';
 import { BackupFileShape, BackupTab } from './components/BackupTab';
 import { TeachersTab } from './components/TeachersTab';
+import { AlumniTab } from './components/AlumniTab';
+import { ClassPromotionModal } from './components/ClassPromotionModal';
 import {
+  Alumni,
   Grade,
   LearningCompetency,
+  PromoteStudentsRequest,
+  PromoteStudentsResponse,
   SchoolSettings,
   Student,
   Subject,
@@ -53,6 +59,7 @@ type TabKey =
   | 'grades'
   | 'classes'
   | 'students'
+  | 'alumni'
   | 'subjects'
   | 'cptp'
   | 'attendance'
@@ -78,8 +85,11 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
   const [selectedPrintStudentId, setSelectedPrintStudentId] = useState<number>(0);
   const [selectedCpTpSubjectId, setSelectedCpTpSubjectId] = useState<number>(0);
+  const [selectedGradeClassId, setSelectedGradeClassId] = useState<number>(0);
+  const [selectedGradeSubjectId, setSelectedGradeSubjectId] = useState<number>(0);
   const [requestedRoleView, setRequestedRoleView] = useState<PortalRoleMode | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showPromotionModal, setShowPromotionModal] = useState(false);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -619,6 +629,13 @@ export default function App() {
     setMobileMenuOpen(false);
   };
 
+  const handleOpenGradeEditor = (classId: number, subjectId?: number) => {
+    setSelectedGradeClassId(classId);
+    if (subjectId) setSelectedGradeSubjectId(subjectId);
+    setActiveTab('grades');
+    setMobileMenuOpen(false);
+  };
+
   const handleOpenStudentReport = (studentId: number) => {
     setSelectedPrintStudentId(studentId);
     setActiveTab('print');
@@ -628,14 +645,14 @@ export default function App() {
   const handleDownloadBackup = async () => {
     return await runWithFeedback(
       'Menyiapkan file backup (.json)...',
-      'File backup lengkap berhasil diunduh.',
+      'File backup berhasil disiapkan dan diunduh.',
       async () => await apiFetch<BackupFileShape>('/api/backup')
     );
   };
 
   const handleRestoreBackup = async (payload: unknown) => {
     return await runWithFeedback(
-      'Memulihkan seluruh data backup...',
+      'Memulihkan data backup...',
       'Pemulihan data backup berhasil.',
       async () => {
         const summary = await apiFetch<{
@@ -677,6 +694,7 @@ export default function App() {
         await apiFetch<{
           academicYear: string;
           semester: string;
+          label?: string;
           snapshot: BackupFileShape;
         }>(`/api/semester-backups/${backupId}/download`)
     );
@@ -745,9 +763,14 @@ export default function App() {
 
   const handleClearWorkspaceData = async (payload: {
     archiveBeforeClear: boolean;
-    clearStudentsAndGrades: boolean;
-    clearSubjectsAndCpTp: boolean;
-    clearClassesAndStructure: boolean;
+    clearGradesAndAttendance: boolean;
+    clearStudentExtracurriculars: boolean;
+    clearCpTp: boolean;
+    clearStudents: boolean;
+    clearClassesAndMajors: boolean;
+    clearSubjects: boolean;
+    clearTeachingAssignments: boolean;
+    clearActivities: boolean;
     clearNonAdminTeachers: boolean;
   }) => {
     return await runWithFeedback(
@@ -759,9 +782,12 @@ export default function App() {
           deletedStudents: number;
           deletedGrades: number;
           deletedExtras: number;
+          deletedCps: number;
+          deletedTps: number;
           deletedSubjects: number;
           deletedClasses: number;
           deletedMajors: number;
+          deletedAssignments: number;
           deletedActivities: number;
           deletedMembers: number;
         }>('/api/workspace/clear', {
@@ -772,6 +798,68 @@ export default function App() {
         setSelectedCpTpSubjectId(0);
         await loadWorkspace();
         return res;
+      }
+    );
+  };
+
+  const handlePromoteStudents = async (
+    payload: PromoteStudentsRequest
+  ): Promise<PromoteStudentsResponse> => {
+    return await runWithFeedback(
+      'Memproses kenaikan kelas otomatis...',
+      (res) => {
+        const parts: string[] = [];
+        if (res.promotedCount > 0) parts.push(`${res.promotedCount} murid naik kelas`);
+        if (res.createdClassesCount > 0)
+          parts.push(`${res.createdClassesCount} kelas tujuan baru dibuat`);
+        if (res.stayedCount > 0) parts.push(`${res.stayedCount} murid tinggal kelas`);
+        if (res.graduatedCount > 0)
+          parts.push(`${res.graduatedCount} murid lulus masuk Data Alumni`);
+        return `Kenaikan kelas berhasil diproses${parts.length ? `: ${parts.join(', ')}` : ''}.`;
+      },
+      async () => {
+        const res = await apiFetch<PromoteStudentsResponse>('/api/students/promote', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setSelectedPrintStudentId(0);
+        await loadWorkspace();
+        return res;
+      }
+    );
+  };
+
+  const handleCreateAlumni = async (data: Partial<Alumni>) => {
+    await runWithFeedback('Menambahkan data alumni...', 'Data alumni berhasil ditambahkan.', async () => {
+      await apiFetch('/api/alumni', { method: 'POST', body: JSON.stringify(data) });
+      await loadWorkspace();
+    });
+  };
+
+  const handleUpdateAlumni = async (id: number, data: Partial<Alumni>) => {
+    await runWithFeedback('Memperbarui data alumni...', 'Data alumni berhasil diperbarui.', async () => {
+      await apiFetch(`/api/alumni/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+      await loadWorkspace();
+    });
+  };
+
+  const handleDeleteAlumni = async (id: number) => {
+    await runWithFeedback('Menghapus data alumni...', 'Data alumni berhasil dihapus.', async () => {
+      await apiFetch(`/api/alumni/${id}`, { method: 'DELETE' });
+      await loadWorkspace();
+    });
+  };
+
+  const handleRestoreAlumniToStudent = async (alumniId: number, targetClassId: number) => {
+    await runWithFeedback(
+      'Mengembalikan alumni ke kelas aktif...',
+      'Alumni berhasil dikembalikan ke daftar siswa aktif.',
+      async () => {
+        await apiFetch(`/api/alumni/${alumniId}/restore-student`, {
+          method: 'POST',
+          body: JSON.stringify({ targetClassId }),
+        });
+        await loadWorkspace();
       }
     );
   };
@@ -860,6 +948,7 @@ export default function App() {
           items: [
             { id: 'classes' as TabKey, label: 'Data Kelas', icon: Layers },
             { id: 'students' as TabKey, label: 'Data Murid', icon: Users },
+            { id: 'alumni' as TabKey, label: 'Data Alumni', icon: GraduationCap },
             { id: 'subjects' as TabKey, label: 'Mata Pelajaran', icon: BookOpen },
             { id: 'teachers' as TabKey, label: 'Guru & Penugasan', icon: UserCog },
             { id: 'backup' as TabKey, label: 'Backup & Restore', icon: DatabaseBackup },
@@ -870,7 +959,7 @@ export default function App() {
     }
 
     if (effectiveRoleView === 'wali') {
-      return [
+      const waliGroups = [
         {
           category: 'Utama',
           items: [{ id: 'overview' as TabKey, label: 'Ringkasan', icon: LayoutDashboard }],
@@ -880,6 +969,7 @@ export default function App() {
           items: [
             { id: 'classes' as TabKey, label: 'Data Kelas', icon: Layers },
             { id: 'students' as TabKey, label: 'Data Murid', icon: Users },
+            { id: 'grades' as TabKey, label: 'Perbaikan & Input Nilai', icon: FileSpreadsheet },
             { id: 'attendance' as TabKey, label: 'Absensi & Catatan Wali', icon: ClipboardList },
           ],
         },
@@ -892,6 +982,13 @@ export default function App() {
           ],
         },
       ];
+      if (isAdmin || workspace.currentMember.homeroomClassIds.length > 0) {
+        waliGroups.push({
+          category: 'Arsip & Cadangan',
+          items: [{ id: 'backup' as TabKey, label: 'Backup & Restore', icon: DatabaseBackup }],
+        });
+      }
+      return waliGroups;
     }
 
     if (effectiveRoleView === 'eskul') {
@@ -1278,19 +1375,29 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'grades' && (
-            <GradeInputTab
-              currentMember={workspace.currentMember}
-              classes={workspace.classes}
-              students={workspace.students}
-              subjects={workspace.subjects}
-              learningCompetencies={workspace.learningCompetencies}
-              learningObjectives={workspace.learningObjectives}
-              grades={workspace.grades}
-              onSaveGrades={handleSaveGrades}
-              onOpenCpTp={handleOpenCpTpForSubject}
-            />
-          )}
+          {activeTab === 'grades' &&
+            (workspace.currentMember.isAdmin ||
+              workspace.currentMember.assignments.length > 0 ||
+              workspace.currentMember.homeroomClassIds.length > 0) && (
+              <GradeInputTab
+                activeRoleView={effectiveRoleView}
+                currentMember={workspace.currentMember}
+                classes={workspace.classes}
+                students={workspace.students}
+                subjects={workspace.subjects}
+                learningCompetencies={workspace.learningCompetencies}
+                learningObjectives={workspace.learningObjectives}
+                grades={workspace.grades}
+                initialClassId={selectedGradeClassId || undefined}
+                initialSubjectId={selectedGradeSubjectId || undefined}
+                onSaveGrades={handleSaveGrades}
+                onOpenCpTp={
+                  workspace.currentMember.isAdmin || workspace.currentMember.assignments.length > 0
+                    ? handleOpenCpTpForSubject
+                    : undefined
+                }
+              />
+            )}
 
           {activeTab === 'classes' && (
             <ClassesTab
@@ -1319,6 +1426,24 @@ export default function App() {
               onDeleteStudent={handleDeleteStudent}
               onBatchImport={handleBatchImport}
               onOpenStudentReport={handleOpenStudentReport}
+              onOpenPromotionModal={
+                workspace.currentMember.isAdmin
+                  ? () => setShowPromotionModal(true)
+                  : undefined
+              }
+            />
+          )}
+
+          {activeTab === 'alumni' && workspace.currentMember.isAdmin && (
+            <AlumniTab
+              alumni={workspace.alumni ?? []}
+              classes={workspace.classes}
+              schoolSettings={workspace.schoolSettings}
+              onCreateAlumni={handleCreateAlumni}
+              onUpdateAlumni={handleUpdateAlumni}
+              onDeleteAlumni={handleDeleteAlumni}
+              onRestoreAlumniToStudent={handleRestoreAlumniToStudent}
+              onOpenPromotionModal={() => setShowPromotionModal(true)}
             />
           )}
 
@@ -1406,6 +1531,7 @@ export default function App() {
               subjects={workspace.subjects}
               grades={workspace.grades}
               onOpenStudentReport={handleOpenStudentReport}
+              onOpenGradeEditor={handleOpenGradeEditor}
             />
           )}
 
@@ -1455,27 +1581,38 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'backup' && workspace.currentMember.isAdmin && (
-            <BackupTab
-              schoolSettings={workspace.schoolSettings}
-              students={workspace.students}
-              subjects={workspace.subjects}
-              learningCompetencies={workspace.learningCompetencies}
-              learningObjectives={workspace.learningObjectives}
-              grades={workspace.grades}
-              extracurriculars={workspace.extracurriculars}
-              semesterBackups={workspace.semesterBackups ?? []}
-              onDownloadBackup={handleDownloadBackup}
-              onRestoreBackup={handleRestoreBackup}
-              onSaveSemesterArchive={handleSaveSemesterArchive}
-              onDownloadSemesterArchive={handleDownloadSemesterArchive}
-              onRestoreSemesterArchive={handleRestoreSemesterArchive}
-              onDeleteSemesterArchive={handleDeleteSemesterArchive}
-              onTransitionSemester={handleTransitionSemester}
-              onClearWorkspaceData={handleClearWorkspaceData}
-              onOpenSettings={() => setActiveTab('settings')}
-            />
-          )}
+          {activeTab === 'backup' &&
+            (workspace.currentMember.isAdmin ||
+              workspace.currentMember.homeroomClassIds.length > 0) && (
+              <BackupTab
+                currentMember={workspace.currentMember}
+                classes={workspace.classes}
+                schoolSettings={workspace.schoolSettings}
+                students={workspace.students}
+                subjects={workspace.subjects}
+                learningCompetencies={workspace.learningCompetencies}
+                learningObjectives={workspace.learningObjectives}
+                grades={workspace.grades}
+                extracurriculars={workspace.extracurriculars}
+                semesterBackups={workspace.semesterBackups ?? []}
+                onDownloadBackup={handleDownloadBackup}
+                onRestoreBackup={handleRestoreBackup}
+                onSaveSemesterArchive={handleSaveSemesterArchive}
+                onDownloadSemesterArchive={handleDownloadSemesterArchive}
+                onRestoreSemesterArchive={handleRestoreSemesterArchive}
+                onDeleteSemesterArchive={handleDeleteSemesterArchive}
+                onTransitionSemester={handleTransitionSemester}
+                onClearWorkspaceData={handleClearWorkspaceData}
+                onOpenPromotionModal={
+                  workspace.currentMember.isAdmin
+                    ? () => setShowPromotionModal(true)
+                    : undefined
+                }
+                onOpenSettings={
+                  workspace.currentMember.isAdmin ? () => setActiveTab('settings') : undefined
+                }
+              />
+            )}
 
           {activeTab === 'settings' && workspace.currentMember.isAdmin && (
             <SettingsTab
@@ -1487,6 +1624,18 @@ export default function App() {
           </main>
         </div>
       </div>
+
+      {workspace.currentMember.isAdmin && (
+        <ClassPromotionModal
+          open={showPromotionModal}
+          onClose={() => setShowPromotionModal(false)}
+          classes={workspace.classes}
+          students={workspace.students}
+          academicYear={workspace.schoolSettings.academicYear}
+          semester={workspace.schoolSettings.semester}
+          onPromote={handlePromoteStudents}
+        />
+      )}
     </div>
   );
 }

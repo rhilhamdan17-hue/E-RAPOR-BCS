@@ -7,6 +7,7 @@ import {
   batchImportStudents,
   clearSchoolWorkspaceData,
   clearSubjectCpTp,
+  createAlumni,
   createExtracurricularActivity,
   createLearningCompetency,
   createLearningObjective,
@@ -15,6 +16,7 @@ import {
   createSemesterBackupArchive,
   createStudent,
   createSubject,
+  deleteAlumni,
   deleteExtracurricularActivity,
   deleteLearningCompetency,
   deleteLearningObjective,
@@ -28,12 +30,15 @@ import {
   getSemesterBackupPayload,
   getWorkspaceData,
   lookupPublicReport,
+  promoteSchoolStudents,
   replaceStudentExtracurriculars,
+  restoreAlumniToStudent,
   restoreBackupSnapshot,
   restoreSemesterBackupById,
   saveExtracurricularActivityEntries,
   seedSubjectCpTpFromTemplate,
   startNewAcademicSemester,
+  updateAlumni,
   updateExtracurricularActivity,
   updateLearningCompetency,
   updateLearningObjective,
@@ -534,6 +539,167 @@ app.delete('/api/students/:id', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
+app.post('/api/students/promote', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const body = req.body ?? {};
+    const rawRules = Array.isArray(body.rules) ? body.rules : [];
+    const allowedActions = new Set([
+      'existing',
+      'create',
+      'keep',
+      'graduate_alumni',
+      'graduate_delete',
+    ]);
+    const rules = rawRules
+      .map((r: Record<string, unknown>) => ({
+        sourceClassId: Number(r?.sourceClassId),
+        action: allowedActions.has(String(r?.action))
+          ? (String(r.action) as
+              | 'existing'
+              | 'create'
+              | 'keep'
+              | 'graduate_alumni'
+              | 'graduate_delete')
+          : 'keep',
+        targetClassId: r?.targetClassId !== undefined ? Number(r.targetClassId) : undefined,
+        targetClassName:
+          typeof r?.targetClassName === 'string' ? r.targetClassName : undefined,
+        targetPhase: typeof r?.targetPhase === 'string' ? r.targetPhase : undefined,
+      }))
+      .filter((r: { sourceClassId: number }) => Number.isInteger(r.sourceClassId) && r.sourceClassId > 0);
+
+    const excludedStudentIds = Array.isArray(body.excludedStudentIds)
+      ? body.excludedStudentIds
+          .map((id: unknown) => Number(id))
+          .filter((id: number) => Number.isInteger(id) && id > 0)
+      : [];
+
+    const result = await promoteSchoolStudents(req.ctx!, {
+      rules,
+      excludedStudentIds,
+      archiveBeforePromote: Boolean(body.archiveBeforePromote),
+      archiveLabel: typeof body.archiveLabel === 'string' ? body.archiveLabel : undefined,
+      resetGradesAndAttendance: Boolean(body.resetGradesAndAttendance),
+    });
+    res.json(result);
+  } catch (error: unknown) {
+    const msg =
+      error instanceof Error ? error.message : 'Gagal memproses kenaikan kelas otomatis.';
+    const status = msg.includes('Hanya Admin') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
+// Alumni CRUD & Restore routes (Admin only)
+app.post('/api/alumni', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const body = req.body ?? {};
+    if (!body.fullName || typeof body.fullName !== 'string' || !body.fullName.trim()) {
+      return res.status(400).json({ error: 'Nama lengkap alumni wajib diisi.' });
+    }
+    const created = await createAlumni(req.ctx!, {
+      nis: typeof body.nis === 'string' ? body.nis : '',
+      nisn: typeof body.nisn === 'string' ? body.nisn : '',
+      fullName: String(body.fullName),
+      gender: body.gender === 'P' ? 'P' : 'L',
+      birthPlace: typeof body.birthPlace === 'string' ? body.birthPlace : '',
+      birthDate: typeof body.birthDate === 'string' ? body.birthDate : '',
+      religion: typeof body.religion === 'string' ? body.religion : 'Islam',
+      lastClassName: typeof body.lastClassName === 'string' ? body.lastClassName : '',
+      majorName: typeof body.majorName === 'string' ? body.majorName : '',
+      graduationYear: typeof body.graduationYear === 'string' ? body.graduationYear : '',
+      graduationStatus:
+        typeof body.graduationStatus === 'string' ? body.graduationStatus : 'Lulus',
+      parentName: typeof body.parentName === 'string' ? body.parentName : '',
+      address: typeof body.address === 'string' ? body.address : '',
+      phone: typeof body.phone === 'string' ? body.phone : '',
+      notes: typeof body.notes === 'string' ? body.notes : '',
+    });
+    res.status(201).json(created);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Gagal menambah data alumni.';
+    const status = msg.includes('Hanya Admin') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
+app.put('/api/alumni/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const alumniId = Number(req.params.id);
+    if (!Number.isInteger(alumniId) || alumniId <= 0) {
+      return res.status(400).json({ error: 'ID alumni tidak valid.' });
+    }
+    const body = req.body ?? {};
+    const updated = await updateAlumni(req.ctx!, alumniId, {
+      nis: body.nis !== undefined ? String(body.nis) : undefined,
+      nisn: body.nisn !== undefined ? String(body.nisn) : undefined,
+      fullName: body.fullName !== undefined ? String(body.fullName) : undefined,
+      gender: body.gender !== undefined ? (body.gender === 'P' ? 'P' : 'L') : undefined,
+      birthPlace: body.birthPlace !== undefined ? String(body.birthPlace) : undefined,
+      birthDate: body.birthDate !== undefined ? String(body.birthDate) : undefined,
+      religion: body.religion !== undefined ? String(body.religion) : undefined,
+      lastClassName: body.lastClassName !== undefined ? String(body.lastClassName) : undefined,
+      majorName: body.majorName !== undefined ? String(body.majorName) : undefined,
+      graduationYear:
+        body.graduationYear !== undefined ? String(body.graduationYear) : undefined,
+      graduationStatus:
+        body.graduationStatus !== undefined ? String(body.graduationStatus) : undefined,
+      parentName: body.parentName !== undefined ? String(body.parentName) : undefined,
+      address: body.address !== undefined ? String(body.address) : undefined,
+      phone: body.phone !== undefined ? String(body.phone) : undefined,
+      notes: body.notes !== undefined ? String(body.notes) : undefined,
+    });
+    if (!updated) {
+      return res.status(404).json({ error: 'Data alumni tidak ditemukan.' });
+    }
+    res.json(updated);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Gagal memperbarui data alumni.';
+    const status = msg.includes('Hanya Admin') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
+app.delete('/api/alumni/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const alumniId = Number(req.params.id);
+    if (!Number.isInteger(alumniId) || alumniId <= 0) {
+      return res.status(400).json({ error: 'ID alumni tidak valid.' });
+    }
+    const ok = await deleteAlumni(req.ctx!, alumniId);
+    if (!ok) {
+      return res.status(404).json({ error: 'Data alumni tidak ditemukan.' });
+    }
+    res.json({ deleted: true });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Gagal menghapus data alumni.';
+    const status = msg.includes('Hanya Admin') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
+app.post('/api/alumni/:id/restore-student', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const alumniId = Number(req.params.id);
+    const targetClassId = Number(req.body?.targetClassId);
+    if (!Number.isInteger(alumniId) || alumniId <= 0) {
+      return res.status(400).json({ error: 'ID alumni tidak valid.' });
+    }
+    if (!Number.isInteger(targetClassId) || targetClassId <= 0) {
+      return res.status(400).json({ error: 'Kelas tujuan wajib dipilih.' });
+    }
+    const restored = await restoreAlumniToStudent(req.ctx!, alumniId, targetClassId);
+    res.json(restored);
+  } catch (error: unknown) {
+    const msg =
+      error instanceof Error
+        ? error.message
+        : 'Gagal mengembalikan alumni ke daftar siswa aktif.';
+    const status = msg.includes('Hanya Admin') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
 // Extracurriculars per student (Wali Kelas / Admin)
 app.put('/api/students/:id/extracurriculars', requireAuth, async (req: AuthRequest, res) => {
   try {
@@ -876,20 +1042,38 @@ app.put('/api/grades/batch', requireAuth, async (req: AuthRequest, res) => {
     res.json(saved);
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Gagal menyimpan nilai.';
-    const status = msg.includes('penugasan') ? 403 : 500;
+    const status =
+      msg.includes('penugasan') || msg.includes('wali kelas') || msg.includes('akses')
+        ? 403
+        : 500;
     res.status(status).json({ error: msg });
   }
 });
 
-// Full Backup & Restore routes (Admin only)
+// Backup & Restore routes (Admin full school, Wali Kelas scoped to homeroom class)
+function getBackupErrorStatus(msg: string): number {
+  if (msg.includes('Hanya Admin') || msg.includes('Akses ditolak')) {
+    return 403;
+  }
+  if (
+    msg.includes('Format file backup') ||
+    msg.includes('kelas perwalian') ||
+    msg.includes('kelas lain') ||
+    msg.includes('cadangan penuh sekolah') ||
+    msg.includes('Ukuran data')
+  ) {
+    return 400;
+  }
+  return 500;
+}
+
 app.get('/api/backup', requireAuth, async (req: AuthRequest, res) => {
   try {
     const snapshot = await exportBackupSnapshot(req.ctx!);
     res.json(snapshot);
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Gagal mengekspor cadangan data.';
-    const status = msg.includes('Hanya Admin') ? 403 : 500;
-    res.status(status).json({ error: msg });
+    res.status(getBackupErrorStatus(msg)).json({ error: msg });
   }
 });
 
@@ -903,12 +1087,11 @@ app.post('/api/restore', requireAuth, async (req: AuthRequest, res) => {
     res.json(summary);
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Gagal memulihkan data backup.';
-    const status = msg.includes('Hanya Admin') ? 403 : 500;
-    res.status(status).json({ error: msg });
+    res.status(getBackupErrorStatus(msg)).json({ error: msg });
   }
 });
 
-// Per-semester archive backups in PostgreSQL (Admin only)
+// Per-semester archive backups in PostgreSQL (Admin full school, Wali Kelas own homeroom class)
 app.post('/api/semester-backups', requireAuth, async (req: AuthRequest, res) => {
   try {
     const label = typeof req.body?.label === 'string' ? req.body.label : undefined;
@@ -916,8 +1099,7 @@ app.post('/api/semester-backups', requireAuth, async (req: AuthRequest, res) => 
     res.status(201).json(created);
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Gagal menyimpan arsip semester.';
-    const status = msg.includes('Hanya Admin') ? 403 : 500;
-    res.status(status).json({ error: msg });
+    res.status(getBackupErrorStatus(msg)).json({ error: msg });
   }
 });
 
@@ -934,8 +1116,7 @@ app.get('/api/semester-backups/:id/download', requireAuth, async (req: AuthReque
     res.json(found);
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Gagal mengunduh arsip semester.';
-    const status = msg.includes('Hanya Admin') ? 403 : 500;
-    res.status(status).json({ error: msg });
+    res.status(getBackupErrorStatus(msg)).json({ error: msg });
   }
 });
 
@@ -952,8 +1133,7 @@ app.post('/api/semester-backups/:id/restore', requireAuth, async (req: AuthReque
     res.json(summary);
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Gagal memulihkan arsip semester.';
-    const status = msg.includes('Hanya Admin') ? 403 : 500;
-    res.status(status).json({ error: msg });
+    res.status(getBackupErrorStatus(msg)).json({ error: msg });
   }
 });
 
@@ -970,8 +1150,7 @@ app.delete('/api/semester-backups/:id', requireAuth, async (req: AuthRequest, re
     res.json({ deleted: true });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Gagal menghapus arsip semester.';
-    const status = msg.includes('Hanya Admin') ? 403 : 500;
-    res.status(status).json({ error: msg });
+    res.status(getBackupErrorStatus(msg)).json({ error: msg });
   }
 });
 
@@ -1002,9 +1181,26 @@ app.post('/api/workspace/clear', requireAuth, async (req: AuthRequest, res) => {
     const result = await clearSchoolWorkspaceData(req.ctx!, {
       archiveBeforeClear: Boolean(body.archiveBeforeClear),
       archiveLabel: typeof body.archiveLabel === 'string' ? body.archiveLabel : undefined,
-      clearStudentsAndGrades: Boolean(body.clearStudentsAndGrades),
-      clearSubjectsAndCpTp: Boolean(body.clearSubjectsAndCpTp),
-      clearClassesAndStructure: Boolean(body.clearClassesAndStructure),
+      clearGradesAndAttendance: Boolean(body.clearGradesAndAttendance),
+      clearStudentExtracurriculars: Boolean(body.clearStudentExtracurriculars),
+      clearCpTp: Boolean(body.clearCpTp),
+      clearStudents:
+        body.clearStudents !== undefined
+          ? Boolean(body.clearStudents)
+          : Boolean(body.clearStudentsAndGrades),
+      clearClassesAndMajors:
+        body.clearClassesAndMajors !== undefined
+          ? Boolean(body.clearClassesAndMajors)
+          : Boolean(body.clearClassesAndStructure),
+      clearSubjects:
+        body.clearSubjects !== undefined
+          ? Boolean(body.clearSubjects)
+          : Boolean(body.clearSubjectsAndCpTp),
+      clearTeachingAssignments: Boolean(body.clearTeachingAssignments),
+      clearActivities:
+        body.clearActivities !== undefined
+          ? Boolean(body.clearActivities)
+          : Boolean(body.clearClassesAndStructure),
       clearNonAdminTeachers: Boolean(body.clearNonAdminTeachers),
     });
     res.json(result);

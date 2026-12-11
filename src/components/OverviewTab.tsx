@@ -139,6 +139,17 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 </button>
               </>
             )}
+          {activeRoleView === 'wali' &&
+            (currentMember.isAdmin || currentMember.homeroomClassIds.length > 0) && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('grades')}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-blue-800 hover:bg-blue-900 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                Perbaikan &amp; Input Nilai
+              </button>
+            )}
           {(activeRoleView === 'admin' || activeRoleView === 'eskul') &&
             (currentMember.isAdmin || currentMember.coachedActivityIds.length > 0) && (
               <button

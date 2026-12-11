@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, ne, or } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
+  alumni,
   classes,
   extracurricularActivities,
   extracurriculars,
@@ -669,6 +670,7 @@ export async function getWorkspaceData(ctx: MemberContext) {
       rawActivityRows,
       extraRows,
       semesterBackupRows,
+      alumniRows,
     ] = await Promise.all([
       db
         .select()
@@ -725,7 +727,7 @@ export async function getWorkspaceData(ctx: MemberContext) {
         .from(extracurriculars)
         .where(eq(extracurriculars.schoolId, ctx.schoolId))
         .orderBy(asc(extracurriculars.id)),
-      ctx.member.isAdmin
+      ctx.member.isAdmin || ctx.homeroomClassIds.length > 0
         ? db
             .select({
               id: semesterBackups.id,
@@ -737,12 +739,20 @@ export async function getWorkspaceData(ctx: MemberContext) {
               subjectsCount: semesterBackups.subjectsCount,
               gradesCount: semesterBackups.gradesCount,
               extracurricularsCount: semesterBackups.extracurricularsCount,
+              payloadJson: semesterBackups.payloadJson,
               createdByEmail: semesterBackups.createdByEmail,
               createdAt: semesterBackups.createdAt,
             })
             .from(semesterBackups)
             .where(eq(semesterBackups.schoolId, ctx.schoolId))
             .orderBy(desc(semesterBackups.createdAt), desc(semesterBackups.id))
+        : Promise.resolve([]),
+      ctx.member.isAdmin
+        ? db
+            .select()
+            .from(alumni)
+            .where(eq(alumni.schoolId, ctx.schoolId))
+            .orderBy(desc(alumni.graduationYear), asc(alumni.lastClassName), asc(alumni.fullName))
         : Promise.resolve([]),
     ]);
 
@@ -929,16 +939,49 @@ export async function getWorkspaceData(ctx: MemberContext) {
           })),
       teachingAssignments: isAdmin ? assignmentRows : ctx.assignments,
       students: visibleStudents,
+      alumni: alumniRows,
       subjects: syncedSubjects,
       learningCompetencies: visibleCps,
       learningObjectives: visibleTps,
       grades: visibleGrades,
       extracurricularActivities: visibleActivities,
       extracurriculars: visibleExtras,
-      semesterBackups: semesterBackupRows.map((b) => ({
-        ...b,
-        createdAt: b.createdAt ? b.createdAt.toISOString() : new Date().toISOString(),
-      })),
+      semesterBackups: (() => {
+        const currentUserEmail = (ctx.user.email || ctx.member.email || '').trim().toLowerCase();
+        return semesterBackupRows
+          .map((b) => {
+            let scope: 'school' | 'homeroom' = 'school';
+            try {
+              const parsed = JSON.parse(b.payloadJson) as { scope?: unknown };
+              if (parsed?.scope === 'homeroom') scope = 'homeroom';
+            } catch {
+              scope = 'school';
+            }
+            return {
+              id: b.id,
+              schoolId: b.schoolId,
+              academicYear: b.academicYear,
+              semester: b.semester,
+              label: b.label,
+              scope,
+              studentsCount: b.studentsCount,
+              subjectsCount: b.subjectsCount,
+              gradesCount: b.gradesCount,
+              extracurricularsCount: b.extracurricularsCount,
+              createdByEmail: b.createdByEmail,
+              createdAt: b.createdAt ? b.createdAt.toISOString() : new Date().toISOString(),
+            };
+          })
+          .filter((b) => {
+            if (isAdmin) {
+              return b.scope !== 'homeroom';
+            }
+            return (
+              b.scope === 'homeroom' &&
+              b.createdByEmail.trim().toLowerCase() === currentUserEmail
+            );
+          });
+      })(),
     };
   } catch (error) {
     console.error('Failed to getWorkspaceData:', error);
@@ -2264,6 +2307,7 @@ export async function upsertGradesBatch(
 
     const studentClassMap = new Map(schoolStudents.map((s) => [s.id, s.classId]));
     const validSubjectSet = new Set(schoolSubjects.map((s) => s.id));
+    const homeroomClassSet = new Set(ctx.homeroomClassIds);
     const allowedPairSet = new Set(
       ctx.assignments.map((a) => `${a.subjectId}-${a.classId}`)
     );
@@ -2305,10 +2349,12 @@ export async function upsertGradesBatch(
         continue;
       }
 
-      // Enforce RBAC: Admin OR Guru Mapel assigned to (subjectId, student's classId)
+      // Enforce RBAC: Admin OR Guru Mapel assigned to (subjectId, student's classId) OR Wali Kelas of student's classId
       if (
         !ctx.member.isAdmin &&
-        (stClassId === null || !allowedPairSet.has(`${item.subjectId}-${stClassId}`))
+        (stClassId === null ||
+          (!allowedPairSet.has(`${item.subjectId}-${stClassId}`) &&
+            !homeroomClassSet.has(stClassId)))
       ) {
         continue;
       }
@@ -2364,13 +2410,20 @@ export async function upsertGradesBatch(
     }
 
     if (results.length === 0 && items.length > 0 && !ctx.member.isAdmin) {
-      throw new Error('Anda tidak memiliki penugasan mengajar untuk mata pelajaran dan kelas ini.');
+      throw new Error(
+        'Anda tidak memiliki penugasan mengajar atau akses wali kelas untuk mata pelajaran dan kelas ini.'
+      );
     }
 
     return results;
   } catch (error) {
     console.error('Failed to upsertGradesBatch:', error);
-    if (error instanceof Error && error.message.includes('penugasan')) throw error;
+    if (
+      error instanceof Error &&
+      (error.message.includes('penugasan') || error.message.includes('wali kelas'))
+    ) {
+      throw error;
+    }
     throw new Error('Gagal menyimpan nilai rapor.', { cause: error });
   }
 }
@@ -2734,6 +2787,9 @@ export async function lookupPublicReport(nisn: string) {
 export interface BackupPayload {
   version: number;
   exportedAt: string;
+  scope?: 'school' | 'homeroom';
+  ownerEmail?: string;
+  homeroomClassNames?: string[];
   data: {
     schoolSettings: {
       schoolName: string;
@@ -2865,16 +2921,166 @@ export interface BackupPayload {
       predicate: string;
       description: string;
     }>;
+    alumni?: Array<{
+      nis: string;
+      nisn: string;
+      fullName: string;
+      gender: string;
+      birthPlace: string;
+      birthDate: string;
+      religion: string;
+      lastClassName: string;
+      majorName: string;
+      graduationYear: string;
+      graduationStatus: string;
+      parentName: string;
+      address: string;
+      phone?: string;
+      notes?: string;
+    }>;
   };
 }
 
 export async function exportBackupSnapshot(ctx: MemberContext): Promise<BackupPayload> {
-  if (!ctx.member.isAdmin) {
-    throw new Error('Hanya Admin Sekolah yang dapat mengekspor cadangan penuh sekolah.');
+  if (!ctx.member.isAdmin && ctx.homeroomClassIds.length === 0) {
+    throw new Error('Akses ditolak. Hanya Admin atau Wali Kelas yang dapat mengekspor cadangan data.');
   }
   try {
     const workspace = await getWorkspaceData(ctx);
     const s = workspace.schoolSettings;
+    const currentEmail = (ctx.user.email || ctx.member.email || '').trim().toLowerCase();
+
+    const settingsSnapshot = s
+      ? {
+          schoolName: s.schoolName,
+          npsn: s.npsn,
+          address: s.address,
+          academicYear: s.academicYear,
+          semester: s.semester,
+          className: s.className,
+          phase: s.phase,
+          principalName: s.principalName,
+          principalNip: s.principalNip,
+          homeroomTeacherName: s.homeroomTeacherName,
+          homeroomTeacherNip: s.homeroomTeacherNip,
+          reportCity: s.reportCity,
+          reportDate: s.reportDate,
+          schoolLogoUrl: s.schoolLogoUrl,
+          principalSignatureUrl: s.principalSignatureUrl,
+          homeroomSignatureUrl: s.homeroomSignatureUrl,
+          coverSignCity: s.coverSignCity,
+          coverSignDate: s.coverSignDate,
+          coverSignerTitle: s.coverSignerTitle,
+          coverPrincipalName: s.coverPrincipalName,
+          coverPrincipalNip: s.coverPrincipalNip,
+          coverPrincipalSignatureUrl: s.coverPrincipalSignatureUrl,
+          coverShowSignatureImage: s.coverShowSignatureImage,
+          portalEnabled: s.portalEnabled,
+        }
+      : null;
+
+    if (!ctx.member.isAdmin) {
+      const homeroomSet = new Set(ctx.homeroomClassIds);
+      const homeroomClasses = workspace.classes.filter((c) => homeroomSet.has(c.id));
+      const homeroomStudents = workspace.students.filter(
+        (st) => st.classId !== null && st.classId !== undefined && homeroomSet.has(st.classId)
+      );
+      const homeroomStudentIds = new Set(homeroomStudents.map((st) => st.id));
+      const homeroomGrades = workspace.grades.filter((g) => homeroomStudentIds.has(g.studentId));
+      const homeroomExtras = workspace.extracurriculars.filter((ext) =>
+        homeroomStudentIds.has(ext.studentId)
+      );
+
+      return {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        scope: 'homeroom',
+        ownerEmail: currentEmail,
+        homeroomClassNames: homeroomClasses.map((c) => c.name),
+        data: {
+          schoolSettings: settingsSnapshot,
+          classes: homeroomClasses.map((c) => ({
+            id: c.id,
+            name: c.name,
+            major: c.major ?? '',
+            phase: c.phase,
+            sortOrder: c.sortOrder,
+            homeroomMemberId: null,
+            homeroomMemberEmail: null,
+          })),
+          students: homeroomStudents.map((st) => ({
+            id: st.id,
+            classId: st.classId ?? null,
+            nis: st.nis,
+            nisn: st.nisn,
+            fullName: st.fullName,
+            gender: st.gender,
+            birthPlace: st.birthPlace,
+            birthDate: st.birthDate,
+            religion: st.religion,
+            className: st.className,
+            parentName: st.parentName,
+            address: st.address,
+            sickDays: st.sickDays,
+            permitDays: st.permitDays,
+            absentDays: st.absentDays,
+            homeroomNote: st.homeroomNote,
+            promotionStatus: st.promotionStatus,
+            accessCode: st.accessCode,
+            isPublished: st.isPublished,
+          })),
+          subjects: workspace.subjects.map((sub) => ({
+            id: sub.id,
+            code: sub.code,
+            name: sub.name,
+            category: sub.category,
+            kktp: sub.kktp,
+            teacherName: sub.teacherName,
+            sortOrder: sub.sortOrder,
+            tpHighTemplate: sub.tpHighTemplate,
+            tpLowTemplate: sub.tpLowTemplate,
+          })),
+          learningCompetencies: workspace.learningCompetencies.map((cp) => ({
+            id: cp.id,
+            subjectId: cp.subjectId,
+            element: cp.element ?? '',
+            code: cp.code,
+            phase: cp.phase,
+            description: cp.description,
+            sortOrder: cp.sortOrder,
+          })),
+          learningObjectives: workspace.learningObjectives.map((tp) => ({
+            id: tp.id,
+            subjectId: tp.subjectId,
+            competencyId: tp.competencyId,
+            code: tp.code,
+            description: tp.description,
+            sortOrder: tp.sortOrder,
+          })),
+          grades: homeroomGrades.map((g) => ({
+            studentId: g.studentId,
+            subjectId: g.subjectId,
+            formativeScore: g.formativeScore,
+            midtermScore: g.midtermScore,
+            finalExamScore: g.finalExamScore,
+            finalScore: g.finalScore,
+            predicate: g.predicate,
+            competencyAchieved: g.competencyAchieved,
+            competencyNeedsHelp: g.competencyNeedsHelp,
+            tpScores: g.tpScores,
+            achievedTpIds: g.achievedTpIds,
+            needsHelpTpIds: g.needsHelpTpIds,
+          })),
+          extracurriculars: homeroomExtras.map((ext) => ({
+            studentId: ext.studentId,
+            activityId: ext.activityId ?? null,
+            activityName: ext.activityName,
+            predicate: ext.predicate,
+            description: ext.description,
+          })),
+        },
+      };
+    }
 
     const memberEmailById = new Map(
       workspace.members.map((m) => [m.id, m.email.trim().toLowerCase()])
@@ -2887,35 +3093,9 @@ export async function exportBackupSnapshot(ctx: MemberContext): Promise<BackupPa
     return {
       version: 1,
       exportedAt: new Date().toISOString(),
+      scope: 'school',
       data: {
-        schoolSettings: s
-          ? {
-              schoolName: s.schoolName,
-              npsn: s.npsn,
-              address: s.address,
-              academicYear: s.academicYear,
-              semester: s.semester,
-              className: s.className,
-              phase: s.phase,
-              principalName: s.principalName,
-              principalNip: s.principalNip,
-              homeroomTeacherName: s.homeroomTeacherName,
-              homeroomTeacherNip: s.homeroomTeacherNip,
-              reportCity: s.reportCity,
-              reportDate: s.reportDate,
-              schoolLogoUrl: s.schoolLogoUrl,
-              principalSignatureUrl: s.principalSignatureUrl,
-              homeroomSignatureUrl: s.homeroomSignatureUrl,
-              coverSignCity: s.coverSignCity,
-              coverSignDate: s.coverSignDate,
-              coverSignerTitle: s.coverSignerTitle,
-              coverPrincipalName: s.coverPrincipalName,
-              coverPrincipalNip: s.coverPrincipalNip,
-              coverPrincipalSignatureUrl: s.coverPrincipalSignatureUrl,
-              coverShowSignatureImage: s.coverShowSignatureImage,
-              portalEnabled: s.portalEnabled,
-            }
-          : null,
+        schoolSettings: settingsSnapshot,
         members: workspace.members.map((m) => ({
           id: m.id,
           email: m.email.trim().toLowerCase(),
@@ -3033,6 +3213,23 @@ export async function exportBackupSnapshot(ctx: MemberContext): Promise<BackupPa
           predicate: ext.predicate,
           description: ext.description,
         })),
+        alumni: (workspace.alumni ?? []).map((a) => ({
+          nis: a.nis,
+          nisn: a.nisn,
+          fullName: a.fullName,
+          gender: a.gender,
+          birthPlace: a.birthPlace,
+          birthDate: a.birthDate,
+          religion: a.religion,
+          lastClassName: a.lastClassName,
+          majorName: a.majorName,
+          graduationYear: a.graduationYear,
+          graduationStatus: a.graduationStatus,
+          parentName: a.parentName,
+          address: a.address,
+          phone: a.phone,
+          notes: a.notes,
+        })),
       },
     };
   } catch (error) {
@@ -3041,13 +3238,373 @@ export async function exportBackupSnapshot(ctx: MemberContext): Promise<BackupPa
   }
 }
 
+async function restoreHomeroomBackupSnapshot(ctx: MemberContext, payload: BackupPayload) {
+  if (ctx.homeroomClassIds.length === 0) {
+    throw new Error('Akses ditolak. Akun Anda tidak memiliki kelas perwalian aktif.');
+  }
+
+  const hasSchoolMembers = Array.isArray(payload.data.members) && payload.data.members.length > 0;
+  const hasSchoolMajors = Array.isArray(payload.data.majors) && payload.data.majors.length > 0;
+  const hasSchoolAssignments =
+    Array.isArray(payload.data.teachingAssignments) &&
+    payload.data.teachingAssignments.length > 0;
+
+  if (
+    payload.scope === 'school' ||
+    hasSchoolMembers ||
+    hasSchoolMajors ||
+    hasSchoolAssignments
+  ) {
+    throw new Error(
+      'Akses ditolak. File ini adalah cadangan penuh sekolah. Wali Kelas hanya dapat memulihkan file backup kelas perwaliannya sendiri.'
+    );
+  }
+
+  const rawStudents = Array.isArray(payload.data.students) ? payload.data.students : [];
+  const rawSubjects = Array.isArray(payload.data.subjects) ? payload.data.subjects : [];
+  const rawTps = Array.isArray(payload.data.learningObjectives)
+    ? payload.data.learningObjectives
+    : [];
+  const rawGrades = Array.isArray(payload.data.grades) ? payload.data.grades : [];
+  const rawExtras = Array.isArray(payload.data.extracurriculars)
+    ? payload.data.extracurriculars
+    : [];
+  const rawBackedClasses = Array.isArray(payload.data.classes) ? payload.data.classes : [];
+
+  if (
+    rawStudents.length > 1000 ||
+    rawSubjects.length > 100 ||
+    rawGrades.length > 20000 ||
+    rawExtras.length > 5000
+  ) {
+    throw new Error('Ukuran data di dalam file backup melebihi batas yang diizinkan.');
+  }
+
+  const clampScore = (n: unknown) => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
+  const clampInt = (n: unknown) => Math.max(0, Math.round(Number(n) || 0));
+
+  return await db.transaction(async (tx) => {
+    const homeroomClasses = await tx
+      .select()
+      .from(classes)
+      .where(
+        and(eq(classes.schoolId, ctx.schoolId), inArray(classes.id, ctx.homeroomClassIds))
+      );
+
+    if (homeroomClasses.length === 0) {
+      throw new Error('Kelas perwalian Anda tidak ditemukan di sekolah ini.');
+    }
+
+    const homeroomClassIds = homeroomClasses.map((c) => c.id);
+    const homeroomClassById = new Map(homeroomClasses.map((c) => [c.id, c]));
+    const homeroomClassByName = new Map(
+      homeroomClasses.map((c) => [c.name.trim().toLowerCase(), c])
+    );
+
+    const backedClassNameById = new Map<number, string>();
+    for (const bc of rawBackedClasses) {
+      if (bc && bc.id && bc.name) {
+        backedClassNameById.set(Number(bc.id), String(bc.name).trim());
+      }
+    }
+
+    const resolveTargetHomeroomClass = (st: {
+      classId?: number | null;
+      className?: string;
+    }) => {
+      const cname = String(st.className ?? '').trim();
+      if (cname && homeroomClassByName.has(cname.toLowerCase())) {
+        return homeroomClassByName.get(cname.toLowerCase())!;
+      }
+      if (st.classId) {
+        const mappedName = backedClassNameById.get(Number(st.classId));
+        if (mappedName && homeroomClassByName.has(mappedName.toLowerCase())) {
+          return homeroomClassByName.get(mappedName.toLowerCase())!;
+        }
+        if (homeroomClassById.has(Number(st.classId))) {
+          return homeroomClassById.get(Number(st.classId))!;
+        }
+      }
+      return null;
+    };
+
+    const matchedStudentEntries = rawStudents
+      .filter((st) => st && st.fullName && st.nisn)
+      .map((st) => ({ st, targetClass: resolveTargetHomeroomClass(st) }))
+      .filter(
+        (
+          entry
+        ): entry is {
+          st: (typeof rawStudents)[number];
+          targetClass: (typeof homeroomClasses)[number];
+        } => entry.targetClass !== null
+      );
+
+    if (rawStudents.length > 0 && matchedStudentEntries.length === 0) {
+      throw new Error(
+        'Data murid pada file backup tidak cocok dengan kelas perwalian Anda. Pemulihan dibatalkan agar data kelas aktif tidak terhapus.'
+      );
+    }
+
+    if (
+      rawStudents.length === 0 &&
+      Array.isArray(payload.homeroomClassNames) &&
+      payload.homeroomClassNames.length > 0 &&
+      !payload.homeroomClassNames.some((n) =>
+        homeroomClassByName.has(String(n || '').trim().toLowerCase())
+      )
+    ) {
+      throw new Error(
+        'File backup ini milik kelas lain dan bukan kelas perwalian Anda. Pemulihan dibatalkan.'
+      );
+    }
+
+    const [liveSubjects, liveTps, liveActivities, existingHomeroomStudents] = await Promise.all([
+      tx.select().from(subjects).where(eq(subjects.schoolId, ctx.schoolId)),
+      tx.select().from(learningObjectives).where(eq(learningObjectives.schoolId, ctx.schoolId)),
+      tx
+        .select()
+        .from(extracurricularActivities)
+        .where(eq(extracurricularActivities.schoolId, ctx.schoolId)),
+      tx
+        .select({ id: students.id })
+        .from(students)
+        .where(
+          and(eq(students.schoolId, ctx.schoolId), inArray(students.classId, homeroomClassIds))
+        ),
+    ]);
+
+    // Delete ONLY students, grades, and extracurriculars inside this Wali Kelas's homeroom classes
+    const existingStudentIds = existingHomeroomStudents.map((s) => s.id);
+    if (existingStudentIds.length > 0) {
+      await tx
+        .delete(extracurriculars)
+        .where(
+          and(
+            eq(extracurriculars.schoolId, ctx.schoolId),
+            inArray(extracurriculars.studentId, existingStudentIds)
+          )
+        );
+      await tx
+        .delete(grades)
+        .where(
+          and(eq(grades.schoolId, ctx.schoolId), inArray(grades.studentId, existingStudentIds))
+        );
+      await tx
+        .delete(students)
+        .where(
+          and(eq(students.schoolId, ctx.schoolId), inArray(students.id, existingStudentIds))
+        );
+    }
+
+    // Re-insert scoped students
+    const studentIdMap = new Map<number, number>();
+    let insertedStudentsCount = 0;
+
+    for (const { st, targetClass } of matchedStudentEntries) {
+      const nis = String(st.nis ?? '').trim();
+      const inserted = await tx
+        .insert(students)
+        .values({
+          userId: ctx.user.id,
+          schoolId: ctx.schoolId,
+          classId: targetClass.id,
+          nis: nis || String(st.nisn).slice(-6),
+          nisn: String(st.nisn).trim(),
+          fullName: String(st.fullName).trim(),
+          gender: st.gender === 'P' ? 'P' : 'L',
+          birthPlace: String(st.birthPlace ?? 'Jakarta').trim(),
+          birthDate: String(st.birthDate ?? '2010-01-01').trim(),
+          religion: String(st.religion ?? 'Islam').trim(),
+          className: targetClass.name,
+          parentName: String(st.parentName ?? '-').trim(),
+          address: String(st.address ?? '-').trim(),
+          sickDays: clampInt(st.sickDays),
+          permitDays: clampInt(st.permitDays),
+          absentDays: clampInt(st.absentDays),
+          homeroomNote: String(st.homeroomNote ?? ''),
+          promotionStatus: String(st.promotionStatus ?? 'Naik ke Kelas Berikutnya'),
+          accessCode:
+            String(st.accessCode ?? '').trim().toUpperCase() ||
+            `${nis.slice(-4) || '1000'}26`,
+          isPublished: Boolean(st.isPublished),
+        })
+        .returning({ id: students.id });
+      if (inserted[0]) {
+        studentIdMap.set(Number(st.id), inserted[0].id);
+        insertedStudentsCount += 1;
+      }
+    }
+
+    // Map backup subject & TP IDs onto live school subjects & TPs without touching school master data
+    const liveSubjectById = new Map(liveSubjects.map((s) => [s.id, s]));
+    const liveSubjectIdByCode = new Map(
+      liveSubjects.map((s) => [s.code.trim().toUpperCase(), s.id])
+    );
+    const backupSubjectCodeById = new Map(
+      rawSubjects.map((s) => [Number(s.id), String(s.code ?? '').trim().toUpperCase()])
+    );
+
+    const resolveLiveSubjectId = (oldSubId: unknown): number | null => {
+      const numId = Number(oldSubId);
+      const code = backupSubjectCodeById.get(numId);
+      if (code && liveSubjectIdByCode.has(code)) {
+        return liveSubjectIdByCode.get(code)!;
+      }
+      if (liveSubjectById.has(numId)) {
+        return numId;
+      }
+      return null;
+    };
+
+    const liveTpById = new Map(liveTps.map((tp) => [tp.id, tp]));
+    const liveTpIdBySubjectAndCode = new Map(
+      liveTps.map((tp) => [`${tp.subjectId}:${tp.code.trim().toUpperCase()}`, tp.id])
+    );
+    const backupTpInfoById = new Map(
+      rawTps.map((tp) => [
+        Number(tp.id),
+        {
+          code: String(tp.code ?? '').trim().toUpperCase(),
+        },
+      ])
+    );
+
+    const resolveLiveTpId = (oldTpId: unknown, targetLiveSubjectId: number): number | null => {
+      const numId = Number(oldTpId);
+      const info = backupTpInfoById.get(numId);
+      if (info?.code) {
+        const matched = liveTpIdBySubjectAndCode.get(`${targetLiveSubjectId}:${info.code}`);
+        if (matched) return matched;
+      }
+      const direct = liveTpById.get(numId);
+      if (direct && direct.subjectId === targetLiveSubjectId) {
+        return direct.id;
+      }
+      return null;
+    };
+
+    const remapTpList = (raw: string | undefined, targetLiveSubjectId: number) => {
+      if (!raw) return '[]';
+      try {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return '[]';
+        const remapped = parsed
+          .map((oldId) => resolveLiveTpId(oldId, targetLiveSubjectId))
+          .filter((n): n is number => Number.isInteger(n));
+        return JSON.stringify(remapped);
+      } catch {
+        return '[]';
+      }
+    };
+
+    const remapTpScores = (raw: string | undefined, targetLiveSubjectId: number) => {
+      if (!raw) return '{}';
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return '{}';
+        const out: Record<string, number> = {};
+        for (const [oldIdStr, val] of Object.entries(parsed)) {
+          const newId = resolveLiveTpId(oldIdStr, targetLiveSubjectId);
+          if (newId) {
+            out[String(newId)] = clampScore(val);
+          }
+        }
+        return JSON.stringify(out);
+      } catch {
+        return '{}';
+      }
+    };
+
+    const gradeDedupe = new Set<string>();
+    const gradeInserts: Array<typeof grades.$inferInsert> = [];
+    for (const g of rawGrades) {
+      const newStudentId = studentIdMap.get(Number(g.studentId));
+      const newSubjectId = resolveLiveSubjectId(g.subjectId);
+      if (!newStudentId || !newSubjectId) continue;
+      const pairKey = `${newStudentId}-${newSubjectId}`;
+      if (gradeDedupe.has(pairKey)) continue;
+      gradeDedupe.add(pairKey);
+
+      gradeInserts.push({
+        userId: ctx.user.id,
+        schoolId: ctx.schoolId,
+        studentId: newStudentId,
+        subjectId: newSubjectId,
+        formativeScore: clampScore(g.formativeScore),
+        midtermScore: clampScore(g.midtermScore),
+        finalExamScore: clampScore(g.finalExamScore),
+        finalScore: clampScore(g.finalScore),
+        predicate: ['A', 'B', 'C', 'D'].includes(String(g.predicate))
+          ? String(g.predicate)
+          : 'B',
+        competencyAchieved: String(g.competencyAchieved ?? ''),
+        competencyNeedsHelp: String(g.competencyNeedsHelp ?? ''),
+        tpScores: remapTpScores(g.tpScores, newSubjectId),
+        achievedTpIds: remapTpList(g.achievedTpIds, newSubjectId),
+        needsHelpTpIds: remapTpList(g.needsHelpTpIds, newSubjectId),
+        updatedAt: new Date(),
+      });
+    }
+
+    if (gradeInserts.length > 0) {
+      await tx.insert(grades).values(gradeInserts);
+    }
+
+    const liveActivityByName = new Map(
+      liveActivities.map((a) => [a.name.trim().toLowerCase(), a.id])
+    );
+    const extraInserts: Array<typeof extracurriculars.$inferInsert> = [];
+    for (const ext of rawExtras) {
+      const newStudentId = studentIdMap.get(Number(ext.studentId));
+      if (!newStudentId || !ext.activityName || !String(ext.activityName).trim()) continue;
+      const cleanActivityName = String(ext.activityName).trim();
+      const resolvedActivityId =
+        liveActivityByName.get(cleanActivityName.toLowerCase()) ?? null;
+      extraInserts.push({
+        userId: ctx.user.id,
+        schoolId: ctx.schoolId,
+        studentId: newStudentId,
+        activityId: resolvedActivityId,
+        activityName: cleanActivityName,
+        predicate: String(ext.predicate ?? 'Baik').trim(),
+        description: String(ext.description ?? '-').trim(),
+      });
+    }
+
+    if (extraInserts.length > 0) {
+      await tx.insert(extracurriculars).values(extraInserts);
+    }
+
+    return {
+      studentsCount: insertedStudentsCount,
+      subjectsCount: liveSubjects.length,
+      gradesCount: gradeInserts.length,
+      extracurricularsCount: extraInserts.length,
+      classesCount: homeroomClasses.length,
+    };
+  });
+}
+
 export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupPayload) {
-  if (!ctx.member.isAdmin) {
-    throw new Error('Hanya Admin Sekolah yang dapat memulihkan cadangan penuh sekolah.');
+  if (!ctx.member.isAdmin && ctx.homeroomClassIds.length === 0) {
+    throw new Error(
+      'Akses ditolak. Hanya Admin Sekolah atau Wali Kelas yang dapat memulihkan cadangan data.'
+    );
   }
   try {
     if (!payload || payload.version !== 1 || !payload.data) {
       throw new Error('Format file backup tidak valid atau tidak didukung.');
+    }
+
+    if (!ctx.member.isAdmin) {
+      return await restoreHomeroomBackupSnapshot(ctx, payload);
+    }
+
+    if (payload.scope === 'homeroom') {
+      throw new Error(
+        'File ini adalah arsip khusus Wali Kelas (per kelas), bukan cadangan penuh sekolah. Buka lewat akun Wali Kelas bersangkutan atau pilih file cadangan penuh sekolah.'
+      );
     }
 
     const hasMembers = Array.isArray(payload.data.members);
@@ -3055,6 +3612,7 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
     const hasClasses = Array.isArray(payload.data.classes);
     const hasAssignments = Array.isArray(payload.data.teachingAssignments);
     const hasActivities = Array.isArray(payload.data.extracurricularActivities);
+    const hasAlumni = Array.isArray(payload.data.alumni);
 
     const rawMembers = hasMembers ? payload.data.members! : [];
     const rawMajors = hasMajors ? payload.data.majors! : [];
@@ -3067,13 +3625,15 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
     const rawExtras = Array.isArray(payload.data.extracurriculars)
       ? payload.data.extracurriculars
       : [];
+    const rawAlumni = hasAlumni ? payload.data.alumni! : [];
 
     if (
       rawMembers.length > 500 ||
       rawStudents.length > 1000 ||
       rawSubjects.length > 100 ||
       rawGrades.length > 20000 ||
-      rawExtras.length > 5000
+      rawExtras.length > 5000 ||
+      rawAlumni.length > 5000
     ) {
       throw new Error('Ukuran data di dalam file backup melebihi batas yang diizinkan.');
     }
@@ -3170,6 +3730,9 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
       }
       if (hasMembers) {
         await tx.delete(schoolMembers).where(eq(schoolMembers.schoolId, ctx.schoolId));
+      }
+      if (hasAlumni) {
+        await tx.delete(alumni).where(eq(alumni.schoolId, ctx.schoolId));
       }
 
       // 1. School settings
@@ -3687,6 +4250,34 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
         await tx.insert(extracurriculars).values(extraInserts);
       }
 
+      if (hasAlumni && rawAlumni.length > 0) {
+        const alumniInserts: Array<typeof alumni.$inferInsert> = [];
+        for (const a of rawAlumni) {
+          if (!a || !a.fullName || !String(a.fullName).trim()) continue;
+          alumniInserts.push({
+            schoolId: ctx.schoolId,
+            nis: String(a.nis ?? '').trim(),
+            nisn: String(a.nisn ?? '').trim(),
+            fullName: String(a.fullName).trim(),
+            gender: a.gender === 'P' ? 'P' : 'L',
+            birthPlace: String(a.birthPlace ?? '').trim(),
+            birthDate: String(a.birthDate ?? '').trim(),
+            religion: String(a.religion ?? 'Islam').trim(),
+            lastClassName: String(a.lastClassName ?? '').trim(),
+            majorName: String(a.majorName ?? '').trim(),
+            graduationYear: String(a.graduationYear ?? '').trim(),
+            graduationStatus: String(a.graduationStatus ?? 'Lulus').trim() || 'Lulus',
+            parentName: String(a.parentName ?? '').trim(),
+            address: String(a.address ?? '').trim(),
+            phone: String(a.phone ?? '').trim(),
+            notes: String(a.notes ?? '').trim(),
+          });
+        }
+        if (alumniInserts.length > 0) {
+          await tx.insert(alumni).values(alumniInserts);
+        }
+      }
+
       return {
         studentsCount: insertedStudentsCount,
         subjectsCount: insertedSubjectsCount,
@@ -3698,7 +4289,15 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
     });
   } catch (error) {
     console.error('Failed to restoreBackupSnapshot:', error);
-    if (error instanceof Error && error.message.includes('Format file backup')) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Format file backup') ||
+        error.message.includes('Akses ditolak') ||
+        error.message.includes('kelas perwalian') ||
+        error.message.includes('kelas lain') ||
+        error.message.includes('cadangan penuh sekolah') ||
+        error.message.includes('Ukuran data'))
+    ) {
       throw error;
     }
     throw new Error('Gagal memulihkan data dari file backup.', { cause: error });
@@ -3709,15 +4308,25 @@ export async function createSemesterBackupArchive(
   ctx: MemberContext,
   data?: { label?: string }
 ) {
-  if (!ctx.member.isAdmin) {
-    throw new Error('Hanya Admin Sekolah yang dapat menyimpan arsip backup semester.');
+  if (!ctx.member.isAdmin && ctx.homeroomClassIds.length === 0) {
+    throw new Error(
+      'Akses ditolak. Hanya Admin Sekolah atau Wali Kelas yang dapat menyimpan arsip backup semester.'
+    );
   }
   try {
     const snapshot = await exportBackupSnapshot(ctx);
     const settings = snapshot.data.schoolSettings;
     const academicYear = settings?.academicYear?.trim() || '2026/2027';
     const semester = settings?.semester === 'Genap' ? 'Genap' : 'Ganjil';
-    const cleanLabel = String(data?.label ?? '').trim() || `Arsip ${academicYear} · Semester ${semester}`;
+    const classTag =
+      snapshot.scope === 'homeroom' &&
+      Array.isArray(snapshot.homeroomClassNames) &&
+      snapshot.homeroomClassNames.length > 0
+        ? ` (${snapshot.homeroomClassNames.join(', ')})`
+        : '';
+    const cleanLabel =
+      String(data?.label ?? '').trim() ||
+      `Arsip ${academicYear} · Semester ${semester}${classTag}`;
 
     const [created] = await db
       .insert(semesterBackups)
@@ -3731,7 +4340,7 @@ export async function createSemesterBackupArchive(
         gradesCount: snapshot.data.grades.length,
         extracurricularsCount: snapshot.data.extracurriculars.length,
         payloadJson: JSON.stringify(snapshot),
-        createdByEmail: ctx.user.email,
+        createdByEmail: (ctx.user.email || ctx.member.email || '').trim().toLowerCase(),
       })
       .returning({
         id: semesterBackups.id,
@@ -3749,17 +4358,23 @@ export async function createSemesterBackupArchive(
 
     return {
       ...created,
+      scope: snapshot.scope ?? (ctx.member.isAdmin ? 'school' : 'homeroom'),
       createdAt: created.createdAt ? created.createdAt.toISOString() : new Date().toISOString(),
     };
   } catch (error) {
     console.error('Failed to createSemesterBackupArchive:', error);
+    if (error instanceof Error && error.message.includes('Akses ditolak')) {
+      throw error;
+    }
     throw new Error('Gagal menyimpan arsip backup semester.', { cause: error });
   }
 }
 
 export async function getSemesterBackupPayload(ctx: MemberContext, backupId: number) {
-  if (!ctx.member.isAdmin) {
-    throw new Error('Hanya Admin Sekolah yang dapat mengunduh arsip backup semester.');
+  if (!ctx.member.isAdmin && ctx.homeroomClassIds.length === 0) {
+    throw new Error(
+      'Akses ditolak. Hanya Admin Sekolah atau Wali Kelas yang dapat mengunduh arsip backup semester.'
+    );
   }
   try {
     const rows = await db
@@ -3770,6 +4385,15 @@ export async function getSemesterBackupPayload(ctx: MemberContext, backupId: num
     const row = rows[0];
     if (!row) return null;
     const snapshot = JSON.parse(row.payloadJson) as BackupPayload;
+    if (!ctx.member.isAdmin) {
+      const currentEmail = (ctx.user.email || ctx.member.email || '').trim().toLowerCase();
+      if (
+        row.createdByEmail.trim().toLowerCase() !== currentEmail ||
+        snapshot.scope !== 'homeroom'
+      ) {
+        throw new Error('Akses ditolak. Anda hanya dapat mengakses arsip backup milik Anda sendiri.');
+      }
+    }
     return {
       id: row.id,
       academicYear: row.academicYear,
@@ -3779,13 +4403,18 @@ export async function getSemesterBackupPayload(ctx: MemberContext, backupId: num
     };
   } catch (error) {
     console.error('Failed to getSemesterBackupPayload:', error);
+    if (error instanceof Error && error.message.includes('Akses ditolak')) {
+      throw error;
+    }
     throw new Error('Gagal membaca arsip backup semester.', { cause: error });
   }
 }
 
 export async function restoreSemesterBackupById(ctx: MemberContext, backupId: number) {
-  if (!ctx.member.isAdmin) {
-    throw new Error('Hanya Admin Sekolah yang dapat memulihkan arsip backup semester.');
+  if (!ctx.member.isAdmin && ctx.homeroomClassIds.length === 0) {
+    throw new Error(
+      'Akses ditolak. Hanya Admin Sekolah atau Wali Kelas yang dapat memulihkan arsip backup semester.'
+    );
   }
   const found = await getSemesterBackupPayload(ctx, backupId);
   if (!found) return null;
@@ -3793,10 +4422,32 @@ export async function restoreSemesterBackupById(ctx: MemberContext, backupId: nu
 }
 
 export async function deleteSemesterBackup(ctx: MemberContext, backupId: number) {
-  if (!ctx.member.isAdmin) {
-    throw new Error('Hanya Admin Sekolah yang dapat menghapus arsip backup semester.');
+  if (!ctx.member.isAdmin && ctx.homeroomClassIds.length === 0) {
+    throw new Error(
+      'Akses ditolak. Hanya Admin Sekolah atau Wali Kelas yang dapat menghapus arsip backup semester.'
+    );
   }
   try {
+    if (!ctx.member.isAdmin) {
+      const rows = await db
+        .select()
+        .from(semesterBackups)
+        .where(and(eq(semesterBackups.id, backupId), eq(semesterBackups.schoolId, ctx.schoolId)))
+        .limit(1);
+      const row = rows[0];
+      if (!row) return false;
+      const snapshot = JSON.parse(row.payloadJson) as BackupPayload;
+      const currentEmail = (ctx.user.email || ctx.member.email || '').trim().toLowerCase();
+      if (
+        row.createdByEmail.trim().toLowerCase() !== currentEmail ||
+        snapshot.scope !== 'homeroom'
+      ) {
+        throw new Error(
+          'Akses ditolak. Anda hanya dapat menghapus arsip backup milik Anda sendiri.'
+        );
+      }
+    }
+
     const deleted = await db
       .delete(semesterBackups)
       .where(and(eq(semesterBackups.id, backupId), eq(semesterBackups.schoolId, ctx.schoolId)))
@@ -3804,6 +4455,9 @@ export async function deleteSemesterBackup(ctx: MemberContext, backupId: number)
     return deleted.length > 0;
   } catch (error) {
     console.error('Failed to deleteSemesterBackup:', error);
+    if (error instanceof Error && error.message.includes('Akses ditolak')) {
+      throw error;
+    }
     throw new Error('Gagal menghapus arsip backup semester.', { cause: error });
   }
 }
@@ -3888,9 +4542,17 @@ export async function clearSchoolWorkspaceData(
   options: {
     archiveBeforeClear?: boolean;
     archiveLabel?: string;
+    clearGradesAndAttendance?: boolean;
+    clearStudentExtracurriculars?: boolean;
+    clearCpTp?: boolean;
+    clearStudents?: boolean;
     clearStudentsAndGrades?: boolean;
-    clearSubjectsAndCpTp?: boolean;
+    clearClassesAndMajors?: boolean;
     clearClassesAndStructure?: boolean;
+    clearSubjects?: boolean;
+    clearSubjectsAndCpTp?: boolean;
+    clearTeachingAssignments?: boolean;
+    clearActivities?: boolean;
     clearNonAdminTeachers?: boolean;
   }
 ) {
@@ -3898,15 +4560,29 @@ export async function clearSchoolWorkspaceData(
     throw new Error('Hanya Admin Sekolah yang dapat mengosongkan data aplikasi.');
   }
 
-  const clearStudentsAndGrades = Boolean(options.clearStudentsAndGrades);
-  const clearSubjectsAndCpTp = Boolean(options.clearSubjectsAndCpTp);
-  const clearClassesAndStructure = Boolean(options.clearClassesAndStructure);
+  const clearGradesAndAttendance = Boolean(options.clearGradesAndAttendance);
+  const clearStudentExtracurriculars = Boolean(options.clearStudentExtracurriculars);
+  const clearCpTp = Boolean(options.clearCpTp);
+  const clearStudents = Boolean(options.clearStudents ?? options.clearStudentsAndGrades);
+  const clearClassesAndMajors = Boolean(
+    options.clearClassesAndMajors ?? options.clearClassesAndStructure
+  );
+  const clearSubjects = Boolean(options.clearSubjects ?? options.clearSubjectsAndCpTp);
+  const clearTeachingAssignments = Boolean(options.clearTeachingAssignments);
+  const clearActivities = Boolean(
+    options.clearActivities ?? options.clearClassesAndStructure
+  );
   const clearNonAdminTeachers = Boolean(options.clearNonAdminTeachers);
 
   if (
-    !clearStudentsAndGrades &&
-    !clearSubjectsAndCpTp &&
-    !clearClassesAndStructure &&
+    !clearGradesAndAttendance &&
+    !clearStudentExtracurriculars &&
+    !clearCpTp &&
+    !clearStudents &&
+    !clearClassesAndMajors &&
+    !clearSubjects &&
+    !clearTeachingAssignments &&
+    !clearActivities &&
     !clearNonAdminTeachers
   ) {
     throw new Error('Pilih minimal satu kelompok data yang ingin dikosongkan.');
@@ -3927,25 +4603,45 @@ export async function clearSchoolWorkspaceData(
       let deletedStudents = 0;
       let deletedGrades = 0;
       let deletedExtras = 0;
+      let deletedCps = 0;
+      let deletedTps = 0;
       let deletedSubjects = 0;
       let deletedClasses = 0;
       let deletedMajors = 0;
+      let deletedAssignments = 0;
       let deletedActivities = 0;
       let deletedMembers = 0;
 
-      if (clearStudentsAndGrades) {
+      if (clearGradesAndAttendance || clearStudents) {
         const gRows = await tx
           .delete(grades)
           .where(eq(grades.schoolId, ctx.schoolId))
           .returning({ id: grades.id });
-        deletedGrades = gRows.length;
+        deletedGrades += gRows.length;
 
+        if (!clearStudents) {
+          await tx
+            .update(students)
+            .set({
+              sickDays: 0,
+              permitDays: 0,
+              absentDays: 0,
+              homeroomNote: '',
+              isPublished: false,
+            })
+            .where(eq(students.schoolId, ctx.schoolId));
+        }
+      }
+
+      if (clearStudentExtracurriculars || clearStudents) {
         const exRows = await tx
           .delete(extracurriculars)
           .where(eq(extracurriculars.schoolId, ctx.schoolId))
           .returning({ id: extracurriculars.id });
-        deletedExtras = exRows.length;
+        deletedExtras += exRows.length;
+      }
 
+      if (clearStudents) {
         const stRows = await tx
           .delete(students)
           .where(eq(students.schoolId, ctx.schoolId))
@@ -3953,16 +4649,66 @@ export async function clearSchoolWorkspaceData(
         deletedStudents = stRows.length;
       }
 
-      if (clearSubjectsAndCpTp) {
-        await tx
+      if (clearTeachingAssignments) {
+        const aRows = await tx
           .delete(teachingAssignments)
-          .where(eq(teachingAssignments.schoolId, ctx.schoolId));
-        await tx
+          .where(eq(teachingAssignments.schoolId, ctx.schoolId))
+          .returning({ id: teachingAssignments.id });
+        deletedAssignments += aRows.length;
+
+        if (!clearClassesAndMajors) {
+          await tx
+            .update(classes)
+            .set({ homeroomMemberId: null })
+            .where(eq(classes.schoolId, ctx.schoolId));
+        }
+        if (!clearActivities) {
+          await tx
+            .update(extracurricularActivities)
+            .set({ coachMemberId: null })
+            .where(eq(extracurricularActivities.schoolId, ctx.schoolId));
+        }
+      }
+
+      if (clearCpTp || clearSubjects) {
+        const tpRows = await tx
           .delete(learningObjectives)
-          .where(eq(learningObjectives.schoolId, ctx.schoolId));
-        await tx
+          .where(eq(learningObjectives.schoolId, ctx.schoolId))
+          .returning({ id: learningObjectives.id });
+        deletedTps = tpRows.length;
+
+        const cpRows = await tx
           .delete(learningCompetencies)
-          .where(eq(learningCompetencies.schoolId, ctx.schoolId));
+          .where(eq(learningCompetencies.schoolId, ctx.schoolId))
+          .returning({ id: learningCompetencies.id });
+        deletedCps = cpRows.length;
+
+        if (!clearSubjects) {
+          await tx
+            .update(subjects)
+            .set({
+              tpHighTemplate: '',
+              tpLowTemplate: '',
+            })
+            .where(eq(subjects.schoolId, ctx.schoolId));
+        }
+      }
+
+      if (clearSubjects) {
+        if (!clearGradesAndAttendance && !clearStudents) {
+          const gRows = await tx
+            .delete(grades)
+            .where(eq(grades.schoolId, ctx.schoolId))
+            .returning({ id: grades.id });
+          deletedGrades += gRows.length;
+        }
+        if (!clearTeachingAssignments) {
+          const aRows = await tx
+            .delete(teachingAssignments)
+            .where(eq(teachingAssignments.schoolId, ctx.schoolId))
+            .returning({ id: teachingAssignments.id });
+          deletedAssignments += aRows.length;
+        }
         const subRows = await tx
           .delete(subjects)
           .where(eq(subjects.schoolId, ctx.schoolId))
@@ -3970,11 +4716,13 @@ export async function clearSchoolWorkspaceData(
         deletedSubjects = subRows.length;
       }
 
-      if (clearClassesAndStructure) {
-        if (!clearSubjectsAndCpTp) {
-          await tx
+      if (clearClassesAndMajors) {
+        if (!clearTeachingAssignments && !clearSubjects) {
+          const aRows = await tx
             .delete(teachingAssignments)
-            .where(eq(teachingAssignments.schoolId, ctx.schoolId));
+            .where(eq(teachingAssignments.schoolId, ctx.schoolId))
+            .returning({ id: teachingAssignments.id });
+          deletedAssignments += aRows.length;
         }
         const clsRows = await tx
           .delete(classes)
@@ -3987,7 +4735,9 @@ export async function clearSchoolWorkspaceData(
           .where(eq(schoolMajors.schoolId, ctx.schoolId))
           .returning({ id: schoolMajors.id });
         deletedMajors = majRows.length;
+      }
 
+      if (clearActivities) {
         const actRows = await tx
           .delete(extracurricularActivities)
           .where(eq(extracurricularActivities.schoolId, ctx.schoolId))
@@ -3996,14 +4746,18 @@ export async function clearSchoolWorkspaceData(
       }
 
       if (clearNonAdminTeachers) {
-        await tx
-          .delete(teachingAssignments)
-          .where(
-            and(
-              eq(teachingAssignments.schoolId, ctx.schoolId),
-              ne(teachingAssignments.memberId, ctx.member.id)
+        if (!clearTeachingAssignments && !clearSubjects && !clearClassesAndMajors) {
+          const aRows = await tx
+            .delete(teachingAssignments)
+            .where(
+              and(
+                eq(teachingAssignments.schoolId, ctx.schoolId),
+                ne(teachingAssignments.memberId, ctx.member.id)
+              )
             )
-          );
+            .returning({ id: teachingAssignments.id });
+          deletedAssignments += aRows.length;
+        }
         const mRows = await tx
           .delete(schoolMembers)
           .where(
@@ -4022,9 +4776,12 @@ export async function clearSchoolWorkspaceData(
         deletedStudents,
         deletedGrades,
         deletedExtras,
+        deletedCps,
+        deletedTps,
         deletedSubjects,
         deletedClasses,
         deletedMajors,
+        deletedAssignments,
         deletedActivities,
         deletedMembers,
       };
@@ -4034,5 +4791,528 @@ export async function clearSchoolWorkspaceData(
   } catch (error) {
     console.error('Failed to clearSchoolWorkspaceData:', error);
     throw new Error('Gagal mengosongkan data aplikasi.', { cause: error });
+  }
+}
+
+export interface ClassPromotionRuleInput {
+  sourceClassId: number;
+  action: 'existing' | 'create' | 'keep' | 'graduate_alumni' | 'graduate_delete';
+  targetClassId?: number;
+  targetClassName?: string;
+  targetPhase?: string;
+}
+
+export interface PromoteStudentsPayload {
+  rules: ClassPromotionRuleInput[];
+  excludedStudentIds?: number[];
+  archiveBeforePromote?: boolean;
+  archiveLabel?: string;
+  resetGradesAndAttendance?: boolean;
+}
+
+export async function promoteSchoolStudents(
+  ctx: MemberContext,
+  payload: PromoteStudentsPayload
+) {
+  if (!ctx.member.isAdmin) {
+    throw new Error('Hanya Admin Sekolah yang dapat memproses kenaikan kelas otomatis.');
+  }
+
+  const rawRules = Array.isArray(payload.rules) ? payload.rules : [];
+  if (rawRules.length === 0) {
+    throw new Error('Pilih minimal satu pemetaan kelas untuk diproses.');
+  }
+
+  const excludedSet = new Set(
+    (Array.isArray(payload.excludedStudentIds) ? payload.excludedStudentIds : [])
+      .map((id) => Number(id))
+      .filter((id) => Number.isInteger(id) && id > 0)
+  );
+
+  try {
+    let archiveId: number | null = null;
+    if (payload.archiveBeforePromote) {
+      const archive = await createSemesterBackupArchive(ctx, {
+        label:
+          payload.archiveLabel?.trim() ||
+          `Arsip Sebelum Kenaikan Kelas (${new Date().toLocaleDateString('id-ID')})`,
+      });
+      archiveId = archive.id;
+    }
+
+    return await db.transaction(async (tx) => {
+      const [settingsRows, schoolClasses, snapshotStudents] = await Promise.all([
+        tx
+          .select({ academicYear: schoolSettings.academicYear })
+          .from(schoolSettings)
+          .where(eq(schoolSettings.schoolId, ctx.schoolId))
+          .limit(1),
+        tx
+          .select()
+          .from(classes)
+          .where(eq(classes.schoolId, ctx.schoolId))
+          .orderBy(asc(classes.sortOrder), asc(classes.id)),
+        tx
+          .select()
+          .from(students)
+          .where(eq(students.schoolId, ctx.schoolId)),
+      ]);
+
+      const activeAcademicYear =
+        settingsRows[0]?.academicYear?.trim() ||
+        `${new Date().getFullYear() - 1}/${new Date().getFullYear()}`;
+
+      const classById = new Map<number, (typeof schoolClasses)[number]>();
+      const classByLowerName = new Map<string, (typeof schoolClasses)[number]>();
+      for (const cls of schoolClasses) {
+        classById.set(cls.id, cls);
+        classByLowerName.set(cls.name.trim().replace(/\s+/g, ' ').toLowerCase(), cls);
+      }
+
+      const ruleBySourceClassId = new Map<
+        number,
+        {
+          action: 'existing' | 'create' | 'keep' | 'graduate_alumni';
+          sourceClass: (typeof schoolClasses)[number];
+          targetClass: (typeof schoolClasses)[number] | null;
+        }
+      >();
+
+      const createdClassNames: string[] = [];
+
+      for (const rule of rawRules) {
+        const sourceId = Number(rule.sourceClassId);
+        if (!Number.isInteger(sourceId) || !classById.has(sourceId)) continue;
+        const sourceClass = classById.get(sourceId)!;
+
+        if (rule.action === 'keep') {
+          ruleBySourceClassId.set(sourceId, { action: 'keep', sourceClass, targetClass: null });
+          continue;
+        }
+
+        if (rule.action === 'graduate_alumni' || rule.action === 'graduate_delete') {
+          ruleBySourceClassId.set(sourceId, {
+            action: 'graduate_alumni',
+            sourceClass,
+            targetClass: null,
+          });
+          continue;
+        }
+
+        if (rule.action === 'existing') {
+          const targetId = Number(rule.targetClassId);
+          const targetClass = classById.get(targetId);
+          if (!targetClass) {
+            throw new Error(`Kelas tujuan untuk ${sourceClass.name} tidak ditemukan.`);
+          }
+          if (targetClass.id === sourceClass.id) {
+            ruleBySourceClassId.set(sourceId, { action: 'keep', sourceClass, targetClass: null });
+          } else {
+            ruleBySourceClassId.set(sourceId, {
+              action: 'existing',
+              sourceClass,
+              targetClass,
+            });
+          }
+          continue;
+        }
+
+        if (rule.action === 'create') {
+          const cleanName = String(rule.targetClassName ?? '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (!cleanName) {
+            throw new Error(`Nama kelas tujuan baru untuk ${sourceClass.name} wajib diisi.`);
+          }
+          const lowerKey = cleanName.toLowerCase();
+          let targetClass = classByLowerName.get(lowerKey);
+          if (!targetClass) {
+            const [inserted] = await tx
+              .insert(classes)
+              .values({
+                schoolId: ctx.schoolId,
+                name: cleanName,
+                majorId: sourceClass.majorId ?? null,
+                major: sourceClass.major ?? '',
+                phase: String(rule.targetPhase ?? '').trim() || 'Fase F',
+                homeroomMemberId: null,
+                sortOrder: sourceClass.sortOrder + 10,
+              })
+              .returning();
+            targetClass = inserted;
+            classById.set(inserted.id, inserted);
+            classByLowerName.set(lowerKey, inserted);
+            createdClassNames.push(inserted.name);
+          }
+
+          if (targetClass.id === sourceClass.id) {
+            ruleBySourceClassId.set(sourceId, { action: 'keep', sourceClass, targetClass: null });
+          } else {
+            ruleBySourceClassId.set(sourceId, {
+              action: 'create',
+              sourceClass,
+              targetClass,
+            });
+          }
+        }
+      }
+
+      let promotedCount = 0;
+      let stayedCount = 0;
+      let graduatedCount = 0;
+      let resetEntriesCount = 0;
+      const promotedStudentIds: number[] = [];
+      const alumniInserts: Array<typeof alumni.$inferInsert> = [];
+      const graduatedStudentIds: number[] = [];
+
+      for (const st of snapshotStudents) {
+        if (!st.classId) continue;
+        const resolved = ruleBySourceClassId.get(st.classId);
+        if (!resolved || resolved.action === 'keep') continue;
+
+        if (excludedSet.has(st.id)) {
+          stayedCount += 1;
+          continue;
+        }
+
+        if (resolved.action === 'graduate_alumni') {
+          const promoText = String(st.promotionStatus ?? '').trim();
+          const gradStatus = promoText.toLowerCase().includes('lulus') ? promoText : 'Lulus';
+          alumniInserts.push({
+            schoolId: ctx.schoolId,
+            nis: st.nis,
+            nisn: st.nisn,
+            fullName: st.fullName,
+            gender: st.gender,
+            birthPlace: st.birthPlace,
+            birthDate: st.birthDate,
+            religion: st.religion,
+            lastClassName: resolved.sourceClass.name || st.className,
+            majorName: resolved.sourceClass.major || '',
+            graduationYear: activeAcademicYear,
+            graduationStatus: gradStatus,
+            parentName: st.parentName,
+            address: st.address,
+            phone: '',
+            notes: '',
+          });
+          graduatedStudentIds.push(st.id);
+          graduatedCount += 1;
+          continue;
+        }
+
+        const targetClass = resolved.targetClass;
+        if (!targetClass) continue;
+
+        const targetIsFinal = /^(kelas\s+)?(XII|12|IX|9|VI|6)(\b|[\s\-_.])/i.test(
+          targetClass.name.trim()
+        );
+        const updatePayload: Partial<typeof students.$inferInsert> = {
+          classId: targetClass.id,
+          className: targetClass.name,
+          promotionStatus: targetIsFinal ? 'Lulus' : 'Naik ke Kelas Berikutnya',
+        };
+
+        if (payload.resetGradesAndAttendance) {
+          updatePayload.sickDays = 0;
+          updatePayload.permitDays = 0;
+          updatePayload.absentDays = 0;
+          updatePayload.homeroomNote = '';
+          updatePayload.isPublished = false;
+        }
+
+        await tx
+          .update(students)
+          .set(updatePayload)
+          .where(and(eq(students.id, st.id), eq(students.schoolId, ctx.schoolId)));
+
+        promotedStudentIds.push(st.id);
+        promotedCount += 1;
+      }
+
+      if (alumniInserts.length > 0) {
+        await tx.insert(alumni).values(alumniInserts);
+      }
+
+      if (graduatedStudentIds.length > 0) {
+        await tx
+          .delete(students)
+          .where(
+            and(
+              eq(students.schoolId, ctx.schoolId),
+              inArray(students.id, graduatedStudentIds)
+            )
+          );
+      }
+
+      if (payload.resetGradesAndAttendance && promotedStudentIds.length > 0) {
+        const deletedGrades = await tx
+          .delete(grades)
+          .where(
+            and(
+              eq(grades.schoolId, ctx.schoolId),
+              inArray(grades.studentId, promotedStudentIds)
+            )
+          )
+          .returning({ id: grades.id });
+        const deletedExtras = await tx
+          .delete(extracurriculars)
+          .where(
+            and(
+              eq(extracurriculars.schoolId, ctx.schoolId),
+              inArray(extracurriculars.studentId, promotedStudentIds)
+            )
+          )
+          .returning({ id: extracurriculars.id });
+        resetEntriesCount = deletedGrades.length + deletedExtras.length;
+      }
+
+      return {
+        archiveId,
+        promotedCount,
+        stayedCount,
+        graduatedCount,
+        createdClassesCount: createdClassNames.length,
+        createdClassNames,
+        resetEntriesCount,
+      };
+    });
+  } catch (error) {
+    console.error('Failed to promoteSchoolStudents:', error);
+    if (error instanceof Error && error.message.includes('Hanya Admin')) {
+      throw error;
+    }
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal memproses kenaikan kelas otomatis.',
+      { cause: error }
+    );
+  }
+}
+
+export async function createAlumni(
+  ctx: MemberContext,
+  data: {
+    nis?: string;
+    nisn?: string;
+    fullName: string;
+    gender?: string;
+    birthPlace?: string;
+    birthDate?: string;
+    religion?: string;
+    lastClassName?: string;
+    majorName?: string;
+    graduationYear?: string;
+    graduationStatus?: string;
+    parentName?: string;
+    address?: string;
+    phone?: string;
+    notes?: string;
+  }
+) {
+  if (!ctx.member.isAdmin) {
+    throw new Error('Hanya Admin Sekolah yang dapat menambah data alumni.');
+  }
+  const cleanName = String(data.fullName ?? '').trim();
+  if (!cleanName) {
+    throw new Error('Nama lengkap alumni wajib diisi.');
+  }
+  try {
+    const [created] = await db
+      .insert(alumni)
+      .values({
+        schoolId: ctx.schoolId,
+        nis: String(data.nis ?? '').trim(),
+        nisn: String(data.nisn ?? '').trim(),
+        fullName: cleanName,
+        gender: data.gender === 'P' ? 'P' : 'L',
+        birthPlace: String(data.birthPlace ?? '').trim(),
+        birthDate: String(data.birthDate ?? '').trim(),
+        religion: String(data.religion ?? 'Islam').trim() || 'Islam',
+        lastClassName: String(data.lastClassName ?? '').trim(),
+        majorName: String(data.majorName ?? '').trim(),
+        graduationYear: String(data.graduationYear ?? '').trim(),
+        graduationStatus: String(data.graduationStatus ?? 'Lulus').trim() || 'Lulus',
+        parentName: String(data.parentName ?? '').trim(),
+        address: String(data.address ?? '').trim(),
+        phone: String(data.phone ?? '').trim(),
+        notes: String(data.notes ?? '').trim(),
+      })
+      .returning();
+    return created;
+  } catch (error) {
+    console.error('Failed to createAlumni:', error);
+    throw new Error('Gagal menambah data alumni.', { cause: error });
+  }
+}
+
+export async function updateAlumni(
+  ctx: MemberContext,
+  alumniId: number,
+  data: {
+    nis?: string;
+    nisn?: string;
+    fullName?: string;
+    gender?: string;
+    birthPlace?: string;
+    birthDate?: string;
+    religion?: string;
+    lastClassName?: string;
+    majorName?: string;
+    graduationYear?: string;
+    graduationStatus?: string;
+    parentName?: string;
+    address?: string;
+    phone?: string;
+    notes?: string;
+  }
+) {
+  if (!ctx.member.isAdmin) {
+    throw new Error('Hanya Admin Sekolah yang dapat mengubah data alumni.');
+  }
+  try {
+    const existingRows = await db
+      .select()
+      .from(alumni)
+      .where(and(eq(alumni.id, alumniId), eq(alumni.schoolId, ctx.schoolId)))
+      .limit(1);
+    const existing = existingRows[0];
+    if (!existing) return null;
+
+    const [updated] = await db
+      .update(alumni)
+      .set({
+        nis: data.nis !== undefined ? String(data.nis).trim() : existing.nis,
+        nisn: data.nisn !== undefined ? String(data.nisn).trim() : existing.nisn,
+        fullName:
+          data.fullName !== undefined && String(data.fullName).trim()
+            ? String(data.fullName).trim()
+            : existing.fullName,
+        gender:
+          data.gender !== undefined ? (data.gender === 'P' ? 'P' : 'L') : existing.gender,
+        birthPlace:
+          data.birthPlace !== undefined ? String(data.birthPlace).trim() : existing.birthPlace,
+        birthDate:
+          data.birthDate !== undefined ? String(data.birthDate).trim() : existing.birthDate,
+        religion:
+          data.religion !== undefined ? String(data.religion).trim() : existing.religion,
+        lastClassName:
+          data.lastClassName !== undefined
+            ? String(data.lastClassName).trim()
+            : existing.lastClassName,
+        majorName:
+          data.majorName !== undefined ? String(data.majorName).trim() : existing.majorName,
+        graduationYear:
+          data.graduationYear !== undefined
+            ? String(data.graduationYear).trim()
+            : existing.graduationYear,
+        graduationStatus:
+          data.graduationStatus !== undefined
+            ? String(data.graduationStatus).trim() || 'Lulus'
+            : existing.graduationStatus,
+        parentName:
+          data.parentName !== undefined ? String(data.parentName).trim() : existing.parentName,
+        address: data.address !== undefined ? String(data.address).trim() : existing.address,
+        phone: data.phone !== undefined ? String(data.phone).trim() : existing.phone,
+        notes: data.notes !== undefined ? String(data.notes).trim() : existing.notes,
+      })
+      .where(and(eq(alumni.id, alumniId), eq(alumni.schoolId, ctx.schoolId)))
+      .returning();
+    return updated ?? null;
+  } catch (error) {
+    console.error('Failed to updateAlumni:', error);
+    throw new Error('Gagal memperbarui data alumni.', { cause: error });
+  }
+}
+
+export async function deleteAlumni(ctx: MemberContext, alumniId: number) {
+  if (!ctx.member.isAdmin) {
+    throw new Error('Hanya Admin Sekolah yang dapat menghapus data alumni.');
+  }
+  try {
+    const deleted = await db
+      .delete(alumni)
+      .where(and(eq(alumni.id, alumniId), eq(alumni.schoolId, ctx.schoolId)))
+      .returning({ id: alumni.id });
+    return deleted.length > 0;
+  } catch (error) {
+    console.error('Failed to deleteAlumni:', error);
+    throw new Error('Gagal menghapus data alumni.', { cause: error });
+  }
+}
+
+export async function restoreAlumniToStudent(
+  ctx: MemberContext,
+  alumniId: number,
+  targetClassId: number
+) {
+  if (!ctx.member.isAdmin) {
+    throw new Error('Hanya Admin Sekolah yang dapat mengembalikan alumni ke kelas aktif.');
+  }
+  try {
+    return await db.transaction(async (tx) => {
+      const [alumniRows, targetClassRows] = await Promise.all([
+        tx
+          .select()
+          .from(alumni)
+          .where(and(eq(alumni.id, alumniId), eq(alumni.schoolId, ctx.schoolId)))
+          .limit(1),
+        tx
+          .select()
+          .from(classes)
+          .where(and(eq(classes.id, targetClassId), eq(classes.schoolId, ctx.schoolId)))
+          .limit(1),
+      ]);
+
+      const alum = alumniRows[0];
+      if (!alum) {
+        throw new Error('Data alumni tidak ditemukan.');
+      }
+      const targetClass = targetClassRows[0];
+      if (!targetClass) {
+        throw new Error('Kelas tujuan tidak ditemukan.');
+      }
+
+      const [restoredStudent] = await tx
+        .insert(students)
+        .values({
+          userId: ctx.user.id,
+          schoolId: ctx.schoolId,
+          classId: targetClass.id,
+          nis: alum.nis || String(alum.nisn || '').slice(-6) || '-',
+          nisn: alum.nisn || alum.nis || '-',
+          fullName: alum.fullName,
+          gender: alum.gender === 'P' ? 'P' : 'L',
+          birthPlace: alum.birthPlace || 'Jakarta',
+          birthDate: alum.birthDate || '2010-01-01',
+          religion: alum.religion || 'Islam',
+          className: targetClass.name,
+          parentName: alum.parentName || '-',
+          address: alum.address || '-',
+          sickDays: 0,
+          permitDays: 0,
+          absentDays: 0,
+          homeroomNote: '',
+          promotionStatus: 'Naik ke Kelas Berikutnya',
+          accessCode: `${(alum.nis || alum.nisn || '1000').slice(-4)}26`.toUpperCase(),
+          isPublished: false,
+        })
+        .returning();
+
+      await tx
+        .delete(alumni)
+        .where(and(eq(alumni.id, alumniId), eq(alumni.schoolId, ctx.schoolId)));
+
+      return restoredStudent;
+    });
+  } catch (error) {
+    console.error('Failed to restoreAlumniToStudent:', error);
+    if (
+      error instanceof Error &&
+      (error.message.includes('Hanya Admin') ||
+        error.message.includes('tidak ditemukan'))
+    ) {
+      throw error;
+    }
+    throw new Error('Gagal mengembalikan alumni ke daftar siswa aktif.', { cause: error });
   }
 }
