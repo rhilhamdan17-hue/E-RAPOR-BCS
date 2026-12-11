@@ -53,6 +53,8 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [busyPublishId, setBusyPublishId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const manageableClasses = useMemo(() => {
     if (currentMember.isAdmin) return classes;
@@ -311,10 +313,16 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
                         {allowed ? (
                           <button
                             type="button"
-                            onClick={() =>
-                              onUpdateStudent(st.id, { isPublished: !st.isPublished })
-                            }
-                            className={`inline-flex items-center gap-1.5 text-xs font-semibold transition-colors ${
+                            disabled={busyPublishId === st.id}
+                            onClick={async () => {
+                              setBusyPublishId(st.id);
+                              try {
+                                await onUpdateStudent(st.id, { isPublished: !st.isPublished });
+                              } finally {
+                                setBusyPublishId(null);
+                              }
+                            }}
+                            className={`inline-flex items-center gap-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
                               st.isPublished
                                 ? 'text-emerald-700 hover:text-emerald-900'
                                 : 'text-slate-500 hover:text-slate-800'
@@ -323,12 +331,12 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
                             {st.isPublished ? (
                               <>
                                 <Eye className="w-3.5 h-3.5" />
-                                Aktif di Portal
+                                {busyPublishId === st.id ? 'Memproses...' : 'Aktif di Portal'}
                               </>
                             ) : (
                               <>
                                 <EyeOff className="w-3.5 h-3.5" />
-                                Draf (Privat)
+                                {busyPublishId === st.id ? 'Memproses...' : 'Draf (Privat)'}
                               </>
                             )}
                           </button>
@@ -359,13 +367,19 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
                             {confirmDeleteId === st.id ? (
                               <button
                                 type="button"
+                                disabled={deletingId === st.id}
                                 onClick={async () => {
-                                  await onDeleteStudent(st.id);
-                                  setConfirmDeleteId(null);
+                                  setDeletingId(st.id);
+                                  try {
+                                    await onDeleteStudent(st.id);
+                                    setConfirmDeleteId(null);
+                                  } finally {
+                                    setDeletingId(null);
+                                  }
                                 }}
-                                className="px-2 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md"
+                                className="px-2 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md disabled:opacity-60"
                               >
-                                Hapus?
+                                {deletingId === st.id ? 'Menghapus...' : 'Hapus?'}
                               </button>
                             ) : (
                               <button

@@ -66,6 +66,7 @@ export const TeachersTab: React.FC<TeachersTabProps> = ({
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const [newClassName, setNewClassName] = useState('');
   const [newClassMajorId, setNewClassMajorId] = useState('');
@@ -317,13 +318,19 @@ export const TeachersTab: React.FC<TeachersTabProps> = ({
                           confirmDeleteId === m.id ? (
                             <button
                               type="button"
+                              disabled={deletingId === m.id}
                               onClick={async () => {
-                                await onDeleteMember(m.id);
-                                setConfirmDeleteId(null);
+                                setDeletingId(m.id);
+                                try {
+                                  await onDeleteMember(m.id);
+                                  setConfirmDeleteId(null);
+                                } finally {
+                                  setDeletingId(null);
+                                }
                               }}
-                              className="px-2 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md"
+                              className="px-2 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md disabled:opacity-60"
                             >
-                              Hapus?
+                              {deletingId === m.id ? 'Menghapus...' : 'Hapus?'}
                             </button>
                           ) : (
                             <button

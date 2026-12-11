@@ -12,6 +12,7 @@ import {
 } from '../types/rapor';
 import { RaporDocumentView } from './RaporDocumentView';
 import { exportRaporToPdf, printOrFallbackPdf } from '../utils/pdfExport';
+import { useActionFeedback } from '../context/ActionFeedbackContext';
 
 interface PrintReportTabProps {
   currentMember: CurrentMember;
@@ -40,7 +41,9 @@ export const PrintReportTab: React.FC<PrintReportTabProps> = ({
   onSelectStudentId,
   onTogglePublish,
 }) => {
+  const { runWithFeedback } = useActionFeedback();
   const [exporting, setExporting] = useState(false);
+  const [togglingPublish, setTogglingPublish] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const printableStudents = useMemo(() => {
@@ -87,13 +90,18 @@ export const PrintReportTab: React.FC<PrintReportTabProps> = ({
     setExporting(true);
     setNotice(null);
     try {
-      const fileName = await exportRaporToPdf({
-        schoolSettings: effectiveSettings,
-        student: activeStudent,
-        subjects,
-        grades,
-        extracurriculars,
-      });
+      const fileName = await runWithFeedback(
+        'Membuat file PDF Rapor A4...',
+        (fn) => `File PDF "${fn}" berhasil dibuat dan diunduh.`,
+        () =>
+          exportRaporToPdf({
+            schoolSettings: effectiveSettings,
+            student: activeStudent,
+            subjects,
+            grades,
+            extracurriculars,
+          })
+      );
       setNotice(`File PDF "${fileName}" berhasil dibuat dan diunduh.`);
     } catch {
       setNotice('Gagal membuat file PDF. Coba ulangi beberapa saat lagi.');
@@ -106,14 +114,22 @@ export const PrintReportTab: React.FC<PrintReportTabProps> = ({
     setExporting(true);
     setNotice(null);
     try {
-      const res = await printOrFallbackPdf(() =>
-        exportRaporToPdf({
-          schoolSettings: effectiveSettings,
-          student: activeStudent,
-          subjects,
-          grades,
-          extracurriculars,
-        })
+      const res = await runWithFeedback(
+        'Menyiapkan cetakan Rapor A4...',
+        (r) =>
+          r.mode === 'pdf'
+            ? `File PDF "${r.fileName}" otomatis diunduh untuk dicetak.`
+            : 'Dialog cetak rapor berhasil dibuka.',
+        () =>
+          printOrFallbackPdf(() =>
+            exportRaporToPdf({
+              schoolSettings: effectiveSettings,
+              student: activeStudent,
+              subjects,
+              grades,
+              extracurriculars,
+            })
+          )
       );
       if (res.mode === 'pdf') {
         setNotice(
@@ -124,6 +140,15 @@ export const PrintReportTab: React.FC<PrintReportTabProps> = ({
       setNotice('Gagal mencetak atau mengunduh PDF.');
     } finally {
       setExporting(false);
+    }
+  };
+
+  const handleTogglePublishClick = async () => {
+    setTogglingPublish(true);
+    try {
+      await onTogglePublish(activeStudent);
+    } finally {
+      setTogglingPublish(false);
     }
   };
 
@@ -173,8 +198,9 @@ export const PrintReportTab: React.FC<PrintReportTabProps> = ({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => onTogglePublish(activeStudent)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold border rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+              disabled={togglingPublish}
+              onClick={handleTogglePublishClick}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold border rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 ${
                 activeStudent.isPublished
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
                   : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
@@ -183,12 +209,12 @@ export const PrintReportTab: React.FC<PrintReportTabProps> = ({
               {activeStudent.isPublished ? (
                 <>
                   <Eye className="w-3.5 h-3.5" />
-                  Terpublikasi di Portal
+                  {togglingPublish ? 'Memproses...' : 'Terpublikasi di Portal'}
                 </>
               ) : (
                 <>
                   <EyeOff className="w-3.5 h-3.5" />
-                  Publikasikan ke Portal
+                  {togglingPublish ? 'Memproses...' : 'Publikasikan ke Portal'}
                 </>
               )}
             </button>

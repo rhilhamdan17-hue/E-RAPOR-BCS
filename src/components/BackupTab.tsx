@@ -20,6 +20,7 @@ import {
   Student,
   Subject,
 } from '../types/rapor';
+import { useActionFeedback } from '../context/ActionFeedbackContext';
 
 export interface BackupFileShape {
   version: number;
@@ -177,6 +178,7 @@ export const BackupTab: React.FC<BackupTabProps> = ({
   onClearWorkspaceData,
   onOpenSettings,
 }) => {
+  const { notifySuccess, notifyError } = useActionFeedback();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [archiveLabel, setArchiveLabel] = useState('');
@@ -340,6 +342,7 @@ export const BackupTab: React.FC<BackupTabProps> = ({
     link.download = `Arsip_Murid_Nilai_${yearSlug}_${semSlug}_${dateTag}.csv`;
     link.click();
     URL.revokeObjectURL(url);
+    notifySuccess('File Rekap Excel (.csv) berhasil diunduh.');
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -364,21 +367,21 @@ export const BackupTab: React.FC<BackupTabProps> = ({
       ) {
         setParsedBackup(null);
         setSelectedFileName('');
-        setFeedback({
-          type: 'err',
-          text: 'File JSON bukan format cadangan E-Rapor Digital yang valid.',
-        });
+        const msg = 'File JSON bukan format cadangan E-Rapor Digital yang valid.';
+        setFeedback({ type: 'err', text: msg });
+        notifyError(msg);
         return;
       }
       setSelectedFileName(file.name);
       setParsedBackup(parsed);
+      notifySuccess(`File backup "${file.name}" siap dipulihkan.`);
     } catch {
       setParsedBackup(null);
       setSelectedFileName('');
-      setFeedback({
-        type: 'err',
-        text: 'File gagal dibaca. Pastikan Anda memilih file .json hasil unduhan Backup E-Rapor.',
-      });
+      const msg =
+        'File gagal dibaca. Pastikan Anda memilih file .json hasil unduhan Backup E-Rapor.';
+      setFeedback({ type: 'err', text: msg });
+      notifyError(msg);
     }
   };
 
@@ -911,9 +914,9 @@ export const BackupTab: React.FC<BackupTabProps> = ({
                               type="button"
                               disabled={isBusy}
                               onClick={() => handleDeleteArchivedItem(item)}
-                              className="px-2 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md"
+                              className="px-2 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md disabled:opacity-50"
                             >
-                              Hapus?
+                              {isBusy ? '...' : 'Hapus?'}
                             </button>
                           ) : (
                             <button

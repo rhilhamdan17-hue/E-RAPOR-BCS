@@ -15,6 +15,7 @@ import {
 import { PublicReportData } from '../types/rapor';
 import { RaporDocumentView } from './RaporDocumentView';
 import { exportRaporToPdf, printOrFallbackPdf } from '../utils/pdfExport';
+import { useActionFeedback } from '../context/ActionFeedbackContext';
 
 export type PortalRoleMode = 'admin' | 'wali' | 'mapel' | 'eskul';
 
@@ -29,6 +30,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
   authLoading,
   authError,
 }) => {
+  const { runWithFeedback } = useActionFeedback();
   const [nisn, setNisn] = useState('');
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
@@ -51,28 +53,37 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
     setLookupError(null);
     setLookupLoading(true);
     try {
-      const res = await fetch('/api/public/rapor-lookup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nisn: nisn.trim() }),
-      });
-      const rawText = await res.text();
-      let data: Record<string, unknown> = {};
-      try {
-        data = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
-      } catch {
-        setLookupError('Server sedang bermasalah. Coba beberapa saat lagi.');
-        return;
-      }
-      if (!res.ok) {
-        setLookupError(
-          typeof data.error === 'string' ? data.error : 'Rapor tidak ditemukan.'
-        );
-        return;
-      }
-      setPublicReport(data as unknown as PublicReportData);
-    } catch {
-      setLookupError('Gagal terhubung ke server. Coba beberapa saat lagi.');
+      const report = await runWithFeedback(
+        'Mencari rapor peserta didik...',
+        (r) => `Rapor ${r.student.fullName} berhasil ditemukan.`,
+        async () => {
+          const res = await fetch('/api/public/rapor-lookup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ nisn: nisn.trim() }),
+          });
+          const rawText = await res.text();
+          let data: Record<string, unknown> = {};
+          try {
+            data = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+          } catch {
+            throw new Error('Server sedang bermasalah. Coba beberapa saat lagi.');
+          }
+          if (!res.ok) {
+            throw new Error(
+              typeof data.error === 'string' ? data.error : 'Rapor tidak ditemukan.'
+            );
+          }
+          return data as unknown as PublicReportData;
+        }
+      );
+      setPublicReport(report);
+    } catch (err: unknown) {
+      setLookupError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal terhubung ke server. Coba beberapa saat lagi.'
+      );
     } finally {
       setLookupLoading(false);
     }
@@ -83,7 +94,11 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
       setExportingPdf(true);
       setPrintNotice(null);
       try {
-        const fileName = await exportRaporToPdf(publicReport);
+        const fileName = await runWithFeedback(
+          'Membuat file PDF Rapor A4...',
+          (fn) => `File PDF "${fn}" berhasil diunduh.`,
+          () => exportRaporToPdf(publicReport)
+        );
         setPrintNotice(`File PDF "${fileName}" berhasil diunduh.`);
       } catch {
         setPrintNotice('Gagal mengunduh PDF.');
@@ -96,7 +111,14 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
       setExportingPdf(true);
       setPrintNotice(null);
       try {
-        const res = await printOrFallbackPdf(() => exportRaporToPdf(publicReport));
+        const res = await runWithFeedback(
+          'Menyiapkan cetakan Rapor A4...',
+          (r) =>
+            r.mode === 'pdf'
+              ? `File PDF "${r.fileName}" otomatis diunduh untuk dicetak.`
+              : 'Dialog cetak rapor berhasil dibuka.',
+          () => printOrFallbackPdf(() => exportRaporToPdf(publicReport))
+        );
         if (res.mode === 'pdf') {
           setPrintNotice(
             `Dialog cetak dibatasi oleh pratinjau — file PDF "${res.fileName}" otomatis diunduh.`

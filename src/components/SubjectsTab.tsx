@@ -49,6 +49,7 @@ export const SubjectsTab: React.FC<SubjectsTabProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const canEditSubject = (subjectId: number) =>
     currentMember.isAdmin ||
@@ -217,13 +218,19 @@ export const SubjectsTab: React.FC<SubjectsTabProps> = ({
                               (confirmDeleteId === subj.id ? (
                                 <button
                                   type="button"
+                                  disabled={deletingId === subj.id}
                                   onClick={async () => {
-                                    await onDeleteSubject(subj.id);
-                                    setConfirmDeleteId(null);
+                                    setDeletingId(subj.id);
+                                    try {
+                                      await onDeleteSubject(subj.id);
+                                      setConfirmDeleteId(null);
+                                    } finally {
+                                      setDeletingId(null);
+                                    }
                                   }}
-                                  className="px-2 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md"
+                                  className="px-2 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md disabled:opacity-60"
                                 >
-                                  Hapus?
+                                  {deletingId === subj.id ? 'Menghapus...' : 'Hapus?'}
                                 </button>
                               ) : (
                                 <button

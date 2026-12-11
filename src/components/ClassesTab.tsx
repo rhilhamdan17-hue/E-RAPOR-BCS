@@ -71,6 +71,7 @@ export const ClassesTab: React.FC<ClassesTabProps> = ({
   const [majorModalError, setMajorModalError] = useState<string | null>(null);
   const [majorTableError, setMajorTableError] = useState<string | null>(null);
   const [confirmDeleteMajorId, setConfirmDeleteMajorId] = useState<number | null>(null);
+  const [deletingMajorId, setDeletingMajorId] = useState<number | null>(null);
 
   // Modal Kelas (Tahap 2)
   const [showClassModal, setShowClassModal] = useState(false);
@@ -83,6 +84,7 @@ export const ClassesTab: React.FC<ClassesTabProps> = ({
   const [savingClass, setSavingClass] = useState(false);
   const [classModalError, setClassModalError] = useState<string | null>(null);
   const [confirmDeleteClassId, setConfirmDeleteClassId] = useState<number | null>(null);
+  const [deletingClassId, setDeletingClassId] = useState<number | null>(null);
   const [classTableError, setClassTableError] = useState<string | null>(null);
 
   const visibleClasses = useMemo(() => {
@@ -157,6 +159,7 @@ export const ClassesTab: React.FC<ClassesTabProps> = ({
 
   const handleDeleteMajor = async (majorId: number) => {
     setMajorTableError(null);
+    setDeletingMajorId(majorId);
     try {
       await onDeleteMajor(majorId);
       setConfirmDeleteMajorId(null);
@@ -165,6 +168,8 @@ export const ClassesTab: React.FC<ClassesTabProps> = ({
         err instanceof Error ? err.message : 'Gagal menghapus Konsentrasi Keahlian.'
       );
       setConfirmDeleteMajorId(null);
+    } finally {
+      setDeletingMajorId(null);
     }
   };
 
@@ -233,12 +238,15 @@ export const ClassesTab: React.FC<ClassesTabProps> = ({
 
   const handleDeleteClass = async (classId: number) => {
     setClassTableError(null);
+    setDeletingClassId(classId);
     try {
       await onDeleteClass(classId);
       setConfirmDeleteClassId(null);
     } catch (err: unknown) {
       setClassTableError(err instanceof Error ? err.message : 'Gagal menghapus kelas.');
       setConfirmDeleteClassId(null);
+    } finally {
+      setDeletingClassId(null);
     }
   };
 
@@ -403,10 +411,11 @@ export const ClassesTab: React.FC<ClassesTabProps> = ({
                             {confirmDeleteMajorId === majorItem.id ? (
                               <button
                                 type="button"
+                                disabled={deletingMajorId === majorItem.id}
                                 onClick={() => handleDeleteMajor(majorItem.id)}
-                                className="px-2 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md"
+                                className="px-2 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md disabled:opacity-60"
                               >
-                                Hapus?
+                                {deletingMajorId === majorItem.id ? 'Menghapus...' : 'Hapus?'}
                               </button>
                             ) : (
                               <button
@@ -544,10 +553,11 @@ export const ClassesTab: React.FC<ClassesTabProps> = ({
                             {confirmDeleteClassId === cls.id ? (
                               <button
                                 type="button"
+                                disabled={deletingClassId === cls.id}
                                 onClick={() => handleDeleteClass(cls.id)}
-                                className="px-2 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md"
+                                className="px-2 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md disabled:opacity-60"
                               >
-                                Hapus?
+                                {deletingClassId === cls.id ? 'Menghapus...' : 'Hapus?'}
                               </button>
                             ) : (
                               <button

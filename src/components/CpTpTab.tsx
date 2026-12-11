@@ -103,6 +103,8 @@ export const CpTpTab: React.FC<CpTpTabProps> = ({
   // Confirm delete states
   const [confirmDeleteCpId, setConfirmDeleteCpId] = useState<number | null>(null);
   const [confirmDeleteTpId, setConfirmDeleteTpId] = useState<number | null>(null);
+  const [deletingCpId, setDeletingCpId] = useState<number | null>(null);
+  const [deletingTpId, setDeletingTpId] = useState<number | null>(null);
 
   useEffect(() => {
     if (initialSubjectId && subjects.some((s) => s.id === initialSubjectId)) {
@@ -564,13 +566,19 @@ export const CpTpTab: React.FC<CpTpTabProps> = ({
                       {confirmDeleteCpId === cp.id ? (
                         <button
                           type="button"
+                          disabled={deletingCpId === cp.id}
                           onClick={async () => {
-                            await onDeleteCp(cp.id);
-                            setConfirmDeleteCpId(null);
+                            setDeletingCpId(cp.id);
+                            try {
+                              await onDeleteCp(cp.id);
+                              setConfirmDeleteCpId(null);
+                            } finally {
+                              setDeletingCpId(null);
+                            }
                           }}
-                          className="px-2.5 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md"
+                          className="px-2.5 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md disabled:opacity-60"
                         >
-                          Hapus CP?
+                          {deletingCpId === cp.id ? 'Menghapus...' : 'Hapus CP?'}
                         </button>
                       ) : (
                         <button
@@ -663,13 +671,19 @@ export const CpTpTab: React.FC<CpTpTabProps> = ({
                                 {confirmDeleteTpId === tp.id ? (
                                   <button
                                     type="button"
+                                    disabled={deletingTpId === tp.id}
                                     onClick={async () => {
-                                      await onDeleteTp(tp.id);
-                                      setConfirmDeleteTpId(null);
+                                      setDeletingTpId(tp.id);
+                                      try {
+                                        await onDeleteTp(tp.id);
+                                        setConfirmDeleteTpId(null);
+                                      } finally {
+                                        setDeletingTpId(null);
+                                      }
                                     }}
-                                    className="px-2 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md"
+                                    className="px-2 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md disabled:opacity-60"
                                   >
-                                    Hapus?
+                                    {deletingTpId === tp.id ? 'Menghapus...' : 'Hapus?'}
                                   </button>
                                 ) : (
                                   <button

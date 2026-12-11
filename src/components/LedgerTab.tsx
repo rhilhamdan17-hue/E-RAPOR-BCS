@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Search } from 'lucide-react';
 import { CurrentMember, Grade, SchoolClass, SchoolSettings, Student, Subject } from '../types/rapor';
+import { useActionFeedback } from '../context/ActionFeedbackContext';
 
 interface LedgerTabProps {
   currentMember: CurrentMember;
@@ -21,6 +22,7 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
   grades,
   onOpenStudentReport,
 }) => {
+  const { notifySuccess } = useActionFeedback();
   const homeroomClasses = useMemo(() => {
     if (currentMember.isAdmin) return classes;
     return classes.filter((c) => currentMember.homeroomClassIds.includes(c.id));
@@ -135,12 +137,14 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
     const blob = new Blob(['\uFEFF' + csvLines.join('\n')], {
       type: 'text/csv;charset=utf-8;',
     });
+    const fileName = `Leger_Kelas_${activeClass?.name || 'Rapor'}_${schoolSettings.semester}.csv`;
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `Leger_Kelas_${activeClass?.name || 'Rapor'}_${schoolSettings.semester}.csv`;
+    link.download = fileName;
     link.click();
     URL.revokeObjectURL(url);
+    notifySuccess(`File Leger "${fileName}" berhasil diunduh.`);
   };
 
   if (homeroomClasses.length === 0) {

@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { auth, googleAuthProvider } from './lib/firebase';
+import { useActionFeedback } from './context/ActionFeedbackContext';
 import { AuthPortal, PortalRoleMode } from './components/AuthPortal';
 import { OverviewTab } from './components/OverviewTab';
 import { AdminProgressTab } from './components/AdminProgressTab';
@@ -64,6 +65,7 @@ type TabKey =
   | 'settings';
 
 export default function App() {
+  const { runWithFeedback } = useActionFeedback();
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
@@ -125,25 +127,40 @@ export default function App() {
     []
   );
 
-  const loadWorkspace = useCallback(async () => {
-    setWorkspaceLoading(true);
-    setWorkspaceError(null);
-    try {
-      const data = await apiFetch<WorkspaceData>('/api/workspace');
-      setWorkspace(data);
-      if (data.students.length > 0) {
-        setSelectedPrintStudentId((prev) =>
-          data.students.some((s) => s.id === prev) ? prev : data.students[0].id
+  const loadWorkspace = useCallback(
+    async (showFeedback = false) => {
+      setWorkspaceLoading(true);
+      setWorkspaceError(null);
+      try {
+        const exec = async () => {
+          const data = await apiFetch<WorkspaceData>('/api/workspace');
+          setWorkspace(data);
+          if (data.students.length > 0) {
+            setSelectedPrintStudentId((prev) =>
+              data.students.some((s) => s.id === prev) ? prev : data.students[0].id
+            );
+          }
+          return data;
+        };
+        if (showFeedback) {
+          await runWithFeedback(
+            'Memuat ulang data sekolah...',
+            'Data sekolah berhasil dimuat ulang.',
+            exec
+          );
+        } else {
+          await exec();
+        }
+      } catch (err: unknown) {
+        setWorkspaceError(
+          err instanceof Error ? err.message : 'Gagal memuat data workspace.'
         );
+      } finally {
+        setWorkspaceLoading(false);
       }
-    } catch (err: unknown) {
-      setWorkspaceError(
-        err instanceof Error ? err.message : 'Gagal memuat data workspace.'
-      );
-    } finally {
-      setWorkspaceLoading(false);
-    }
-  }, [apiFetch]);
+    },
+    [apiFetch, runWithFeedback]
+  );
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
@@ -163,7 +180,9 @@ export default function App() {
     setAuthError(null);
     setRequestedRoleView(portalRole);
     try {
-      await signInWithPopup(auth, googleAuthProvider);
+      await runWithFeedback('Masuk dengan akun Google...', 'Berhasil masuk ke portal.', async () => {
+        await signInWithPopup(auth, googleAuthProvider);
+      });
     } catch (err: unknown) {
       setAuthError(
         err instanceof Error
@@ -176,55 +195,117 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    await signOut(auth);
-    setWorkspace(null);
-    setRequestedRoleView(null);
-    setActiveTab('overview');
+    await runWithFeedback('Keluar dari sesi...', 'Berhasil keluar dari aplikasi.', async () => {
+      await signOut(auth);
+      setWorkspace(null);
+      setRequestedRoleView(null);
+      setActiveTab('overview');
+    });
   };
 
   const handleSaveSettings = async (data: Partial<SchoolSettings>) => {
-    await apiFetch('/api/settings', { method: 'PUT', body: JSON.stringify(data) });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menyimpan pengaturan sekolah...',
+      'Pengaturan sekolah berhasil disimpan.',
+      async () => {
+        await apiFetch('/api/settings', { method: 'PUT', body: JSON.stringify(data) });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleCreateStudent = async (data: Partial<Student>) => {
-    await apiFetch('/api/students', { method: 'POST', body: JSON.stringify(data) });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menambahkan data murid...',
+      'Data murid baru berhasil ditambahkan.',
+      async () => {
+        await apiFetch('/api/students', { method: 'POST', body: JSON.stringify(data) });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleUpdateStudent = async (id: number, data: Partial<Student>) => {
-    await apiFetch(`/api/students/${id}`, { method: 'PUT', body: JSON.stringify(data) });
-    await loadWorkspace();
+    const isPublishToggle =
+      Object.keys(data).length === 1 && typeof data.isPublished === 'boolean';
+    await runWithFeedback(
+      isPublishToggle ? 'Memperbarui status publikasi portal...' : 'Memperbarui data murid...',
+      isPublishToggle
+        ? data.isPublished
+          ? 'Rapor murid berhasil dipublikasikan ke Portal.'
+          : 'Status rapor murid dikembalikan ke Draf.'
+        : 'Data murid berhasil diperbarui.',
+      async () => {
+        await apiFetch(`/api/students/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleDeleteStudent = async (id: number) => {
-    await apiFetch(`/api/students/${id}`, { method: 'DELETE' });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menghapus data murid...',
+      'Data murid berhasil dihapus.',
+      async () => {
+        await apiFetch(`/api/students/${id}`, { method: 'DELETE' });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleBatchImport = async (rows: Array<Record<string, string>>) => {
-    await apiFetch('/api/students/import', { method: 'POST', body: JSON.stringify({ rows }) });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Mengimpor data murid...',
+      `${rows.length} baris data murid berhasil diimpor.`,
+      async () => {
+        await apiFetch('/api/students/import', { method: 'POST', body: JSON.stringify({ rows }) });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleCreateSubject = async (data: Partial<Subject>) => {
-    await apiFetch('/api/subjects', { method: 'POST', body: JSON.stringify(data) });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menambahkan mata pelajaran...',
+      'Mata pelajaran baru berhasil ditambahkan.',
+      async () => {
+        await apiFetch('/api/subjects', { method: 'POST', body: JSON.stringify(data) });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleUpdateSubject = async (id: number, data: Partial<Subject>) => {
-    await apiFetch(`/api/subjects/${id}`, { method: 'PUT', body: JSON.stringify(data) });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Memperbarui mata pelajaran...',
+      'Data mata pelajaran berhasil diperbarui.',
+      async () => {
+        await apiFetch(`/api/subjects/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleDeleteSubject = async (id: number) => {
-    await apiFetch(`/api/subjects/${id}`, { method: 'DELETE' });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menghapus mata pelajaran...',
+      'Mata pelajaran berhasil dihapus.',
+      async () => {
+        await apiFetch(`/api/subjects/${id}`, { method: 'DELETE' });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleSaveGrades = async (items: Grade[]) => {
-    await apiFetch('/api/grades/batch', { method: 'PUT', body: JSON.stringify({ items }) });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menyimpan nilai rapor...',
+      `${items.length} entri nilai rapor berhasil disimpan.`,
+      async () => {
+        await apiFetch('/api/grades/batch', { method: 'PUT', body: JSON.stringify({ items }) });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleCreateActivity = async (payload: {
@@ -233,8 +314,14 @@ export default function App() {
     description: string;
     sortOrder: number;
   }) => {
-    await apiFetch('/api/eskul-activities', { method: 'POST', body: JSON.stringify(payload) });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menambahkan ekstrakurikuler...',
+      'Kegiatan ekstrakurikuler berhasil ditambahkan.',
+      async () => {
+        await apiFetch('/api/eskul-activities', { method: 'POST', body: JSON.stringify(payload) });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleUpdateActivity = async (
@@ -246,27 +333,45 @@ export default function App() {
       sortOrder?: number;
     }
   ) => {
-    await apiFetch(`/api/eskul-activities/${activityId}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Memperbarui ekstrakurikuler...',
+      'Data ekstrakurikuler berhasil diperbarui.',
+      async () => {
+        await apiFetch(`/api/eskul-activities/${activityId}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleDeleteActivity = async (activityId: number) => {
-    await apiFetch(`/api/eskul-activities/${activityId}`, { method: 'DELETE' });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menghapus ekstrakurikuler...',
+      'Kegiatan ekstrakurikuler berhasil dihapus.',
+      async () => {
+        await apiFetch(`/api/eskul-activities/${activityId}`, { method: 'DELETE' });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleSaveActivityEntries = async (
     activityId: number,
     participants: Array<{ studentId: number; predicate: string; description: string }>
   ) => {
-    await apiFetch(`/api/eskul-activities/${activityId}/entries`, {
-      method: 'PUT',
-      body: JSON.stringify({ participants }),
-    });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menyimpan penilaian ekstrakurikuler...',
+      'Penilaian ekstrakurikuler berhasil disimpan.',
+      async () => {
+        await apiFetch(`/api/eskul-activities/${activityId}/entries`, {
+          method: 'PUT',
+          body: JSON.stringify({ participants }),
+        });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleSaveMember = async (payload: {
@@ -280,13 +385,25 @@ export default function App() {
     coachedActivityIds: number[];
     assignments: Array<{ subjectId: number; classId: number }>;
   }) => {
-    await apiFetch('/api/members', { method: 'POST', body: JSON.stringify(payload) });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menyimpan data guru & penugasan...',
+      payload.id ? 'Data guru berhasil diperbarui.' : 'Akun guru berhasil ditambahkan.',
+      async () => {
+        await apiFetch('/api/members', { method: 'POST', body: JSON.stringify(payload) });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleDeleteMember = async (memberId: number) => {
-    await apiFetch(`/api/members/${memberId}`, { method: 'DELETE' });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menghapus data guru...',
+      'Data guru berhasil dihapus.',
+      async () => {
+        await apiFetch(`/api/members/${memberId}`, { method: 'DELETE' });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleCreateMajor = async (payload: {
@@ -294,21 +411,39 @@ export default function App() {
     name: string;
     sortOrder: number;
   }) => {
-    await apiFetch('/api/majors', { method: 'POST', body: JSON.stringify(payload) });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menambahkan konsentrasi keahlian...',
+      'Konsentrasi keahlian berhasil ditambahkan.',
+      async () => {
+        await apiFetch('/api/majors', { method: 'POST', body: JSON.stringify(payload) });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleUpdateMajor = async (
     majorId: number,
     payload: { code?: string; name?: string; sortOrder?: number }
   ) => {
-    await apiFetch(`/api/majors/${majorId}`, { method: 'PUT', body: JSON.stringify(payload) });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Memperbarui konsentrasi keahlian...',
+      'Konsentrasi keahlian berhasil diperbarui.',
+      async () => {
+        await apiFetch(`/api/majors/${majorId}`, { method: 'PUT', body: JSON.stringify(payload) });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleDeleteMajor = async (majorId: number) => {
-    await apiFetch(`/api/majors/${majorId}`, { method: 'DELETE' });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menghapus konsentrasi keahlian...',
+      'Konsentrasi keahlian berhasil dihapus.',
+      async () => {
+        await apiFetch(`/api/majors/${majorId}`, { method: 'DELETE' });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleCreateClass = async (payload: {
@@ -319,8 +454,14 @@ export default function App() {
     homeroomMemberId?: number | null;
     sortOrder: number;
   }) => {
-    await apiFetch('/api/classes', { method: 'POST', body: JSON.stringify(payload) });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menambahkan data kelas...',
+      'Kelas baru berhasil ditambahkan.',
+      async () => {
+        await apiFetch('/api/classes', { method: 'POST', body: JSON.stringify(payload) });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleUpdateClass = async (
@@ -334,13 +475,25 @@ export default function App() {
       sortOrder?: number;
     }
   ) => {
-    await apiFetch(`/api/classes/${classId}`, { method: 'PUT', body: JSON.stringify(payload) });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Memperbarui data kelas...',
+      'Data kelas berhasil diperbarui.',
+      async () => {
+        await apiFetch(`/api/classes/${classId}`, { method: 'PUT', body: JSON.stringify(payload) });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleDeleteClass = async (classId: number) => {
-    await apiFetch(`/api/classes/${classId}`, { method: 'DELETE' });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menghapus data kelas...',
+      'Kelas berhasil dihapus.',
+      async () => {
+        await apiFetch(`/api/classes/${classId}`, { method: 'DELETE' });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleCreateCp = async (payload: {
@@ -351,12 +504,18 @@ export default function App() {
     description: string;
     sortOrder: number;
   }): Promise<LearningCompetency> => {
-    const created = await apiFetch<LearningCompetency>('/api/cps', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    await loadWorkspace();
-    return created;
+    return await runWithFeedback(
+      'Menambahkan Capaian Pembelajaran...',
+      'Capaian Pembelajaran (CP) berhasil ditambahkan.',
+      async () => {
+        const created = await apiFetch<LearningCompetency>('/api/cps', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        await loadWorkspace();
+        return created;
+      }
+    );
   };
 
   const handleUpdateCp = async (
@@ -369,13 +528,25 @@ export default function App() {
       sortOrder?: number;
     }
   ) => {
-    await apiFetch(`/api/cps/${cpId}`, { method: 'PUT', body: JSON.stringify(payload) });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Memperbarui Capaian Pembelajaran...',
+      'Capaian Pembelajaran (CP) berhasil diperbarui.',
+      async () => {
+        await apiFetch(`/api/cps/${cpId}`, { method: 'PUT', body: JSON.stringify(payload) });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleDeleteCp = async (cpId: number) => {
-    await apiFetch(`/api/cps/${cpId}`, { method: 'DELETE' });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menghapus Capaian Pembelajaran...',
+      'Capaian Pembelajaran (CP) berhasil dihapus.',
+      async () => {
+        await apiFetch(`/api/cps/${cpId}`, { method: 'DELETE' });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleCreateTp = async (payload: {
@@ -385,31 +556,61 @@ export default function App() {
     description: string;
     sortOrder: number;
   }) => {
-    await apiFetch('/api/tps', { method: 'POST', body: JSON.stringify(payload) });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menambahkan Tujuan Pembelajaran...',
+      'Tujuan Pembelajaran (TP) berhasil ditambahkan.',
+      async () => {
+        await apiFetch('/api/tps', { method: 'POST', body: JSON.stringify(payload) });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleUpdateTp = async (
     tpId: number,
     payload: { code?: string; description?: string; sortOrder?: number }
   ) => {
-    await apiFetch(`/api/tps/${tpId}`, { method: 'PUT', body: JSON.stringify(payload) });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Memperbarui Tujuan Pembelajaran...',
+      'Tujuan Pembelajaran (TP) berhasil diperbarui.',
+      async () => {
+        await apiFetch(`/api/tps/${tpId}`, { method: 'PUT', body: JSON.stringify(payload) });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleDeleteTp = async (tpId: number) => {
-    await apiFetch(`/api/tps/${tpId}`, { method: 'DELETE' });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menghapus Tujuan Pembelajaran...',
+      'Tujuan Pembelajaran (TP) berhasil dihapus.',
+      async () => {
+        await apiFetch(`/api/tps/${tpId}`, { method: 'DELETE' });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleSeedCpTp = async (subjectId: number) => {
-    await apiFetch(`/api/subjects/${subjectId}/seed-cptp`, { method: 'POST' });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Membuat template Elemen, CP & TP...',
+      'Template Elemen, CP & TP berhasil dibuat.',
+      async () => {
+        await apiFetch(`/api/subjects/${subjectId}/seed-cptp`, { method: 'POST' });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleClearSubjectCpTp = async (subjectId: number) => {
-    await apiFetch(`/api/subjects/${subjectId}/cptp`, { method: 'DELETE' });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Mengosongkan Elemen, CP & TP...',
+      'Seluruh Elemen, CP & TP mata pelajaran berhasil dikosongkan.',
+      async () => {
+        await apiFetch(`/api/subjects/${subjectId}/cptp`, { method: 'DELETE' });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleOpenCpTpForSubject = (subjectId: number) => {
@@ -425,61 +626,94 @@ export default function App() {
   };
 
   const handleDownloadBackup = async () => {
-    return await apiFetch<BackupFileShape>('/api/backup');
+    return await runWithFeedback(
+      'Menyiapkan file backup (.json)...',
+      'File backup lengkap berhasil diunduh.',
+      async () => await apiFetch<BackupFileShape>('/api/backup')
+    );
   };
 
   const handleRestoreBackup = async (payload: unknown) => {
-    const summary = await apiFetch<{
-      studentsCount: number;
-      subjectsCount: number;
-      gradesCount: number;
-      extracurricularsCount: number;
-      membersCount?: number;
-      classesCount?: number;
-    }>('/api/restore', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    await loadWorkspace();
-    return summary;
+    return await runWithFeedback(
+      'Memulihkan seluruh data backup...',
+      'Pemulihan data backup berhasil.',
+      async () => {
+        const summary = await apiFetch<{
+          studentsCount: number;
+          subjectsCount: number;
+          gradesCount: number;
+          extracurricularsCount: number;
+          membersCount?: number;
+          classesCount?: number;
+        }>('/api/restore', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        await loadWorkspace();
+        return summary;
+      }
+    );
   };
 
   const handleSaveSemesterArchive = async (label?: string) => {
-    await apiFetch('/api/semester-backups', {
-      method: 'POST',
-      body: JSON.stringify({ label }),
-    });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menyimpan arsip semester ke server...',
+      'Arsip backup semester berhasil disimpan.',
+      async () => {
+        await apiFetch('/api/semester-backups', {
+          method: 'POST',
+          body: JSON.stringify({ label }),
+        });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleDownloadSemesterArchive = async (backupId: number) => {
-    return await apiFetch<{
-      academicYear: string;
-      semester: string;
-      snapshot: BackupFileShape;
-    }>(`/api/semester-backups/${backupId}/download`);
+    return await runWithFeedback(
+      'Mengunduh arsip semester...',
+      'File arsip semester berhasil diunduh.',
+      async () =>
+        await apiFetch<{
+          academicYear: string;
+          semester: string;
+          snapshot: BackupFileShape;
+        }>(`/api/semester-backups/${backupId}/download`)
+    );
   };
 
   const handleRestoreSemesterArchive = async (backupId: number) => {
-    const summary = await apiFetch<{
-      studentsCount: number;
-      subjectsCount: number;
-      gradesCount: number;
-      extracurricularsCount: number;
-      membersCount?: number;
-      classesCount?: number;
-    }>(`/api/semester-backups/${backupId}/restore`, {
-      method: 'POST',
-    });
-    await loadWorkspace();
-    return summary;
+    return await runWithFeedback(
+      'Memulihkan arsip semester...',
+      'Arsip semester berhasil dipulihkan.',
+      async () => {
+        const summary = await apiFetch<{
+          studentsCount: number;
+          subjectsCount: number;
+          gradesCount: number;
+          extracurricularsCount: number;
+          membersCount?: number;
+          classesCount?: number;
+        }>(`/api/semester-backups/${backupId}/restore`, {
+          method: 'POST',
+        });
+        await loadWorkspace();
+        return summary;
+      }
+    );
   };
 
   const handleDeleteSemesterArchive = async (backupId: number) => {
-    await apiFetch(`/api/semester-backups/${backupId}`, {
-      method: 'DELETE',
-    });
-    await loadWorkspace();
+    await runWithFeedback(
+      'Menghapus arsip semester...',
+      'Arsip semester berhasil dihapus.',
+      async () => {
+        await apiFetch(`/api/semester-backups/${backupId}`, {
+          method: 'DELETE',
+        });
+        await loadWorkspace();
+      }
+    );
   };
 
   const handleTransitionSemester = async (payload: {
@@ -489,17 +723,24 @@ export default function App() {
     clearGradesAndAttendance: boolean;
     clearCpTp: boolean;
   }) => {
-    const res = await apiFetch<{
-      nextAcademicYear: string;
-      nextSemester: string;
-      clearedSemesterEntries: boolean;
-      clearedCpTp: boolean;
-    }>('/api/semester-transition', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    await loadWorkspace();
-    return res;
+    return await runWithFeedback(
+      'Memproses pergantian semester...',
+      (res) =>
+        `Berhasil mengarsipkan semester lama dan beralih ke ${res.nextAcademicYear} (${res.nextSemester}).`,
+      async () => {
+        const res = await apiFetch<{
+          nextAcademicYear: string;
+          nextSemester: string;
+          clearedSemesterEntries: boolean;
+          clearedCpTp: boolean;
+        }>('/api/semester-transition', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        await loadWorkspace();
+        return res;
+      }
+    );
   };
 
   const handleClearWorkspaceData = async (payload: {
@@ -509,24 +750,30 @@ export default function App() {
     clearClassesAndStructure: boolean;
     clearNonAdminTeachers: boolean;
   }) => {
-    const res = await apiFetch<{
-      archiveId: number | null;
-      deletedStudents: number;
-      deletedGrades: number;
-      deletedExtras: number;
-      deletedSubjects: number;
-      deletedClasses: number;
-      deletedMajors: number;
-      deletedActivities: number;
-      deletedMembers: number;
-    }>('/api/workspace/clear', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    setSelectedPrintStudentId(0);
-    setSelectedCpTpSubjectId(0);
-    await loadWorkspace();
-    return res;
+    return await runWithFeedback(
+      'Mengosongkan data aplikasi...',
+      'Data yang dipilih berhasil dikosongkan.',
+      async () => {
+        const res = await apiFetch<{
+          archiveId: number | null;
+          deletedStudents: number;
+          deletedGrades: number;
+          deletedExtras: number;
+          deletedSubjects: number;
+          deletedClasses: number;
+          deletedMajors: number;
+          deletedActivities: number;
+          deletedMembers: number;
+        }>('/api/workspace/clear', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setSelectedPrintStudentId(0);
+        setSelectedCpTpSubjectId(0);
+        await loadWorkspace();
+        return res;
+      }
+    );
   };
 
   const availableRoleViews = useMemo<PortalRoleMode[]>(() => {
@@ -725,10 +972,11 @@ export default function App() {
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={loadWorkspace}
-              className="px-4 py-2 text-sm font-semibold text-white bg-blue-800 hover:bg-blue-900 rounded-lg"
+              disabled={workspaceLoading}
+              onClick={() => loadWorkspace(true)}
+              className="px-4 py-2 text-sm font-semibold text-white bg-blue-800 hover:bg-blue-900 disabled:opacity-60 rounded-lg"
             >
-              Coba Lagi
+              {workspaceLoading ? 'Memuat Ulang...' : 'Coba Lagi'}
             </button>
             <button
               type="button"

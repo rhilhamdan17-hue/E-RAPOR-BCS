@@ -9,6 +9,7 @@ import {
 } from '../types/rapor';
 import { CoverRenderOptions, RaporCoverView } from './RaporCoverView';
 import { exportCoverToPdf, printOrFallbackPdf } from '../utils/pdfExport';
+import { useActionFeedback } from '../context/ActionFeedbackContext';
 
 interface CoverPrintTabProps {
   currentMember: CurrentMember;
@@ -40,6 +41,7 @@ export const CoverPrintTab: React.FC<CoverPrintTabProps> = ({
   const [ministryLabel, setMinistryLabel] = useState(
     'KEMENTERIAN PENDIDIKAN DASAR DAN MENENGAH'
   );
+  const { runWithFeedback } = useActionFeedback();
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -122,13 +124,18 @@ export const CoverPrintTab: React.FC<CoverPrintTabProps> = ({
     setExporting(true);
     setNotice(null);
     try {
-      const fileName = await exportCoverToPdf({
-        schoolSettings: effectiveSettings,
-        students: targetStudents,
-        classes,
-        members,
-        options,
-      });
+      const fileName = await runWithFeedback(
+        'Membuat file PDF Sampul Rapor...',
+        (fn) => `File PDF "${fn}" berhasil dibuat dan diunduh.`,
+        () =>
+          exportCoverToPdf({
+            schoolSettings: effectiveSettings,
+            students: targetStudents,
+            classes,
+            members,
+            options,
+          })
+      );
       setNotice(`File PDF "${fileName}" berhasil dibuat dan diunduh.`);
     } catch {
       setNotice('Gagal membuat PDF sampul. Coba ulangi.');
@@ -142,14 +149,22 @@ export const CoverPrintTab: React.FC<CoverPrintTabProps> = ({
     setExporting(true);
     setNotice(null);
     try {
-      const res = await printOrFallbackPdf(() =>
-        exportCoverToPdf({
-          schoolSettings: effectiveSettings,
-          students: targetStudents,
-          classes,
-          members,
-          options,
-        })
+      const res = await runWithFeedback(
+        'Menyiapkan cetakan Sampul Rapor...',
+        (r) =>
+          r.mode === 'pdf'
+            ? `File PDF "${r.fileName}" otomatis diunduh untuk dicetak.`
+            : 'Dialog cetak sampul rapor berhasil dibuka.',
+        () =>
+          printOrFallbackPdf(() =>
+            exportCoverToPdf({
+              schoolSettings: effectiveSettings,
+              students: targetStudents,
+              classes,
+              members,
+              options,
+            })
+          )
       );
       if (res.mode === 'pdf') {
         setNotice(

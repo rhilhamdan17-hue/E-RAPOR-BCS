@@ -71,6 +71,7 @@ export const ExtracurricularTab: React.FC<ExtracurricularTabProps> = ({
   const [actDescription, setActDescription] = useState('');
   const [savingActivity, setSavingActivity] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingActivityId, setDeletingActivityId] = useState<number | null>(null);
 
   useEffect(() => {
     if (activities.length > 0 && !activities.some((a) => a.id === selectedActivityId)) {
@@ -367,13 +368,19 @@ export const ExtracurricularTab: React.FC<ExtracurricularTabProps> = ({
                 {confirmDeleteId === activeActivity.id ? (
                   <button
                     type="button"
+                    disabled={deletingActivityId === activeActivity.id}
                     onClick={async () => {
-                      await onDeleteActivity(activeActivity.id);
-                      setConfirmDeleteId(null);
+                      setDeletingActivityId(activeActivity.id);
+                      try {
+                        await onDeleteActivity(activeActivity.id);
+                        setConfirmDeleteId(null);
+                      } finally {
+                        setDeletingActivityId(null);
+                      }
                     }}
-                    className="px-3 py-1.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg"
+                    className="px-3 py-1.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg disabled:opacity-60"
                   >
-                    Konfirmasi Hapus?
+                    {deletingActivityId === activeActivity.id ? 'Menghapus...' : 'Konfirmasi Hapus?'}
                   </button>
                 ) : (
                   <button

@@ -20,6 +20,7 @@ import {
   buildDescriptionFromSingleScoreAndCpTp,
   getScoreBandInfo,
 } from '../types/rapor';
+import { useActionFeedback } from '../context/ActionFeedbackContext';
 
 interface GradeInputTabProps {
   currentMember: CurrentMember;
@@ -64,6 +65,7 @@ export const GradeInputTab: React.FC<GradeInputTabProps> = ({
   onSaveGrades,
   onOpenCpTp,
 }) => {
+  const { notifySuccess } = useActionFeedback();
   const [selectedClassId, setSelectedClassId] = useState<number>(classes[0]?.id ?? 0);
   const [selectedSubjectId, setSelectedSubjectId] = useState<number>(subjects[0]?.id ?? 0);
   const [rows, setRows] = useState<Record<number, EditableRow>>({});
@@ -319,6 +321,9 @@ export const GradeInputTab: React.FC<GradeInputTabProps> = ({
       return next;
     });
     setDirty(true);
+    notifySuccess(
+      'Deskripsi CP/TP semua murid berhasil disusun ulang. Klik "Simpan Perubahan" untuk menyimpan.'
+    );
   };
 
   const handleSave = async () => {
