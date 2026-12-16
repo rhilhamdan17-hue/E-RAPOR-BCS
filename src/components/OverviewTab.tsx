@@ -7,6 +7,7 @@ import {
   SchoolSettings,
   Student,
   Subject,
+  formatIndonesianScore,
 } from '../types/rapor';
 
 import { PortalRoleMode } from './AuthPortal';
@@ -58,10 +59,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
   const classAverage =
     filledGrades.length > 0
-      ? (
+      ? formatIndonesianScore(
           filledGrades.reduce((sum, g) => sum + g.finalScore, 0) / filledGrades.length
-        ).toFixed(1)
-      : '0.0';
+        )
+      : '0,00';
 
   const publishedCount = scopedStudents.filter((s) => s.isPublished).length;
 
@@ -69,10 +70,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     const rows = scopedGrades.filter((g) => g.subjectId === subj.id && g.finalScore > 0);
     const avg =
       rows.length > 0
-        ? (rows.reduce((sum, g) => sum + g.finalScore, 0) / rows.length).toFixed(1)
+        ? formatIndonesianScore(rows.reduce((sum, g) => sum + g.finalScore, 0) / rows.length)
         : '-';
-    const max = rows.length > 0 ? Math.max(...rows.map((r) => r.finalScore)) : 0;
-    const min = rows.length > 0 ? Math.min(...rows.map((r) => r.finalScore)) : 0;
+    const max = rows.length > 0 ? formatIndonesianScore(Math.max(...rows.map((r) => r.finalScore))) : '0,00';
+    const min = rows.length > 0 ? formatIndonesianScore(Math.min(...rows.map((r) => r.finalScore))) : '0,00';
     const passed = rows.filter((r) => r.finalScore >= subj.kktp).length;
     const passRate = rows.length > 0 ? Math.round((passed / rows.length) * 100) : 0;
     return { subj, count: rows.length, avg, max, min, passed, passRate };
@@ -85,7 +86,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     const sGrades = scopedGrades.filter((g) => g.studentId === student.id && g.finalScore > 0);
     const avg =
       sGrades.length > 0
-        ? (sGrades.reduce((sum, g) => sum + g.finalScore, 0) / sGrades.length).toFixed(1)
+        ? formatIndonesianScore(sGrades.reduce((sum, g) => sum + g.finalScore, 0) / sGrades.length)
         : '-';
     return {
       student,

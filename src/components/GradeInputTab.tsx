@@ -18,6 +18,7 @@ import {
   Student,
   Subject,
   buildDescriptionFromSingleScoreAndCpTp,
+  formatIndonesianScore,
   getScoreBandInfo,
 } from '../types/rapor';
 import { useActionFeedback } from '../context/ActionFeedbackContext';
@@ -693,6 +694,9 @@ export const GradeInputTab: React.FC<GradeInputTabProps> = ({
                               : 'border-slate-300 bg-white text-slate-950 focus:border-blue-800'
                           }`}
                         />
+                        <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-1">
+                          Rapor: {formatIndonesianScore(row.finalScore)}
+                        </div>
                       </td>
                       <td className="px-3 py-3 text-center">
                         <div className="font-mono font-bold text-lg text-slate-950">

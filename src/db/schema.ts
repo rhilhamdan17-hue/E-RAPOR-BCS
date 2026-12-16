@@ -311,6 +311,50 @@ export const extracurriculars = pgTable('extracurriculars', {
   description: text('description').notNull(),
 });
 
+export const kokurikulerActivities = pgTable(
+  'kokurikuler_activities',
+  {
+    id: serial('id').primaryKey(),
+    schoolId: integer('school_id')
+      .references(() => schools.id, { onDelete: 'cascade' })
+      .notNull(),
+    activityForm: text('activity_form')
+      .default('Pembelajaran Kolaboratif Lintas Disiplin Ilmu')
+      .notNull(),
+    name: text('name').notNull(),
+    coachMemberId: integer('coach_member_id').references(() => schoolMembers.id, {
+      onDelete: 'set null',
+    }),
+    description: text('description').default('').notNull(),
+    sortOrder: integer('sort_order').default(1).notNull(),
+    createdAt: timestamp('created_at').defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('kokurikuler_activities_school_name_idx').on(
+      table.schoolId,
+      table.name
+    ),
+  ]
+);
+
+export const kokurikulerEntries = pgTable('kokurikuler_entries', {
+  id: serial('id').primaryKey(),
+  schoolId: integer('school_id')
+    .references(() => schools.id, { onDelete: 'cascade' })
+    .notNull(),
+  studentId: integer('student_id')
+    .references(() => students.id, { onDelete: 'cascade' })
+    .notNull(),
+  activityId: integer('activity_id').references(() => kokurikulerActivities.id, {
+    onDelete: 'set null',
+  }),
+  activityForm: text('activity_form').default('').notNull(),
+  activityName: text('activity_name').notNull(),
+  predicate: text('predicate').default('Baik').notNull(),
+  description: text('description').default('').notNull(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
 export const semesterBackups = pgTable('semester_backups', {
   id: serial('id').primaryKey(),
   schoolId: integer('school_id')
@@ -341,6 +385,8 @@ export const schoolsRelations = relations(schools, ({ many }) => ({
   alumni: many(alumni),
   subjects: many(subjects),
   extracurricularActivities: many(extracurricularActivities),
+  kokurikulerActivities: many(kokurikulerActivities),
+  kokurikulerEntries: many(kokurikulerEntries),
   semesterBackups: many(semesterBackups),
 }));
 
@@ -505,5 +551,35 @@ export const semesterBackupsRelations = relations(semesterBackups, ({ one }) => 
   school: one(schools, {
     fields: [semesterBackups.schoolId],
     references: [schools.id],
+  }),
+}));
+
+export const kokurikulerActivitiesRelations = relations(
+  kokurikulerActivities,
+  ({ one, many }) => ({
+    school: one(schools, {
+      fields: [kokurikulerActivities.schoolId],
+      references: [schools.id],
+    }),
+    coachMember: one(schoolMembers, {
+      fields: [kokurikulerActivities.coachMemberId],
+      references: [schoolMembers.id],
+    }),
+    entries: many(kokurikulerEntries),
+  })
+);
+
+export const kokurikulerEntriesRelations = relations(kokurikulerEntries, ({ one }) => ({
+  school: one(schools, {
+    fields: [kokurikulerEntries.schoolId],
+    references: [schools.id],
+  }),
+  student: one(students, {
+    fields: [kokurikulerEntries.studentId],
+    references: [students.id],
+  }),
+  activity: one(kokurikulerActivities, {
+    fields: [kokurikulerEntries.activityId],
+    references: [kokurikulerActivities.id],
   }),
 }));

@@ -15,6 +15,8 @@ import {
   CurrentMember,
   Extracurricular,
   Grade,
+  KokurikulerActivity,
+  KokurikulerEntry,
   LearningCompetency,
   LearningObjective,
   SchoolClass,
@@ -73,6 +75,13 @@ export interface BackupFileShape {
       sortOrder: number;
     }>;
     extracurriculars: Extracurricular[];
+    kokurikulerActivities?: Array<
+      Omit<KokurikulerActivity, 'schoolId'> & {
+        schoolId?: number;
+        coachMemberEmail?: string | null;
+      }
+    >;
+    kokurikulerEntries?: KokurikulerEntry[];
   };
 }
 
@@ -128,6 +137,7 @@ interface BackupTabProps {
     archiveBeforeClear: boolean;
     clearGradesAndAttendance: boolean;
     clearStudentExtracurriculars: boolean;
+    clearStudentKokurikuler?: boolean;
     clearCpTp: boolean;
     clearStudents: boolean;
     clearClassesAndMajors: boolean;
@@ -140,6 +150,7 @@ interface BackupTabProps {
     deletedStudents: number;
     deletedGrades: number;
     deletedExtras: number;
+    deletedKokurikulerEntries?: number;
     deletedCps: number;
     deletedTps: number;
     deletedSubjects: number;
@@ -147,6 +158,7 @@ interface BackupTabProps {
     deletedMajors: number;
     deletedAssignments: number;
     deletedActivities: number;
+    deletedKokurikulerActivities?: number;
     deletedMembers: number;
   }>;
   onOpenPromotionModal?: () => void;
@@ -276,6 +288,7 @@ export const BackupTab: React.FC<BackupTabProps> = ({
 
   const [clearGradesAndAttendance, setClearGradesAndAttendance] = useState(true);
   const [clearStudentExtracurriculars, setClearStudentExtracurriculars] = useState(true);
+  const [clearStudentKokurikuler, setClearStudentKokurikuler] = useState(true);
   const [clearCpTp, setClearCpTp] = useState(true);
   const [clearStudents, setClearStudents] = useState(false);
   const [clearClassesAndMajors, setClearClassesAndMajors] = useState(false);
@@ -631,6 +644,7 @@ export const BackupTab: React.FC<BackupTabProps> = ({
   const hasClearScopeSelected =
     clearGradesAndAttendance ||
     clearStudentExtracurriculars ||
+    clearStudentKokurikuler ||
     clearCpTp ||
     clearStudents ||
     clearClassesAndMajors ||
@@ -642,6 +656,7 @@ export const BackupTab: React.FC<BackupTabProps> = ({
   const allClearSelected =
     clearGradesAndAttendance &&
     clearStudentExtracurriculars &&
+    clearStudentKokurikuler &&
     clearCpTp &&
     clearStudents &&
     clearClassesAndMajors &&
@@ -660,6 +675,7 @@ export const BackupTab: React.FC<BackupTabProps> = ({
         archiveBeforeClear,
         clearGradesAndAttendance,
         clearStudentExtracurriculars,
+        clearStudentKokurikuler,
         clearCpTp,
         clearStudents,
         clearClassesAndMajors,
@@ -675,6 +691,9 @@ export const BackupTab: React.FC<BackupTabProps> = ({
       }
       if (clearStudentExtracurriculars && !clearStudents) {
         summaryParts.push(`${res.deletedExtras} nilai eskul murid`);
+      }
+      if (clearStudentKokurikuler && !clearStudents && (res.deletedKokurikulerEntries ?? 0) > 0) {
+        summaryParts.push(`${res.deletedKokurikulerEntries} nilai kokurikuler murid`);
       }
       if (clearCpTp && !clearSubjects) {
         summaryParts.push(`${res.deletedCps} CP & ${res.deletedTps} TP`);
@@ -1323,6 +1342,7 @@ export const BackupTab: React.FC<BackupTabProps> = ({
               const nextVal = !allClearSelected;
               setClearGradesAndAttendance(nextVal);
               setClearStudentExtracurriculars(nextVal);
+              setClearStudentKokurikuler(nextVal);
               setClearCpTp(nextVal);
               setClearStudents(nextVal);
               setClearClassesAndMajors(nextVal);
@@ -1341,7 +1361,7 @@ export const BackupTab: React.FC<BackupTabProps> = ({
           <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             Data Isian Semester (Data Murid &amp; Mapel Tetap Dipertahankan)
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5">
             <label className="flex items-start gap-2.5 p-3 rounded-lg border border-blue-200 bg-blue-50/40 text-xs text-slate-800 cursor-pointer">
               <input
                 type="checkbox"
@@ -1378,6 +1398,19 @@ export const BackupTab: React.FC<BackupTabProps> = ({
               <span>
                 <strong className="block text-slate-950">Nilai Ekstrakurikuler Murid</strong>
                 Mengosongkan nilai &amp; predikat eskul tiap murid (data murid &amp; master eskul tetap ada).
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-blue-200 bg-blue-50/40 text-xs text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={clearStudentKokurikuler}
+                onChange={(e) => setClearStudentKokurikuler(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-red-700"
+              />
+              <span>
+                <strong className="block text-slate-950">Nilai Kokurikuler Murid</strong>
+                Mengosongkan capaian 3 bentuk kegiatan kokurikuler murid (data murid &amp; 3 bentuk default tetap ada).
               </span>
             </label>
           </div>

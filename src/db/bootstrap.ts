@@ -5,7 +5,7 @@ declare global {
   var _schemaBootstrapVersion: string | undefined;
 }
 
-const SCHEMA_BOOTSTRAP_VERSION = '2026-12-11-member-avatar-v1';
+const SCHEMA_BOOTSTRAP_VERSION = '2026-12-16-kokurikuler-v1';
 
 const SCHEMA_BOOTSTRAP_SQL = `
 CREATE TABLE IF NOT EXISTS users (
@@ -242,6 +242,31 @@ CREATE TABLE IF NOT EXISTS alumni (
   phone TEXT NOT NULL DEFAULT '',
   notes TEXT NOT NULL DEFAULT '',
   graduated_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS kokurikuler_activities (
+  id SERIAL PRIMARY KEY,
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  activity_form TEXT NOT NULL DEFAULT 'Pembelajaran Kolaboratif Lintas Disiplin Ilmu',
+  name TEXT NOT NULL,
+  coach_member_id INTEGER REFERENCES school_members(id) ON DELETE SET NULL,
+  description TEXT NOT NULL DEFAULT '',
+  sort_order INTEGER NOT NULL DEFAULT 1,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS kokurikuler_activities_school_name_idx
+  ON kokurikuler_activities (school_id, name);
+
+CREATE TABLE IF NOT EXISTS kokurikuler_entries (
+  id SERIAL PRIMARY KEY,
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  activity_id INTEGER REFERENCES kokurikuler_activities(id) ON DELETE SET NULL,
+  activity_form TEXT NOT NULL DEFAULT '',
+  activity_name TEXT NOT NULL,
+  predicate TEXT NOT NULL DEFAULT 'Baik',
+  description TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMP DEFAULT NOW()
 );
 `;
 

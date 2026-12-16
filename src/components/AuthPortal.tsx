@@ -186,6 +186,8 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
           subjects={publicReport.subjects}
           grades={publicReport.grades}
           extracurriculars={publicReport.extracurriculars}
+          kokurikulerActivities={publicReport.kokurikulerActivities}
+          kokurikulerEntries={publicReport.kokurikulerEntries}
         />
       </div>
     );

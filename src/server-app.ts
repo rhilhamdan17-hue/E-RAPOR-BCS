@@ -9,6 +9,7 @@ import {
   clearSubjectCpTp,
   createAlumni,
   createExtracurricularActivity,
+  createKokurikulerActivity,
   createLearningCompetency,
   createLearningObjective,
   createSchoolClass,
@@ -18,6 +19,7 @@ import {
   createSubject,
   deleteAlumni,
   deleteExtracurricularActivity,
+  deleteKokurikulerActivity,
   deleteLearningCompetency,
   deleteLearningObjective,
   deleteSchoolClass,
@@ -32,14 +34,18 @@ import {
   lookupPublicReport,
   promoteSchoolStudents,
   replaceStudentExtracurriculars,
+  replaceStudentKokurikulerEntries,
   restoreAlumniToStudent,
   restoreBackupSnapshot,
   restoreSemesterBackupById,
   saveExtracurricularActivityEntries,
+  saveKokurikulerActivityEntries,
+  seedDefaultKokurikulerActivities,
   seedSubjectCpTpFromTemplate,
   startNewAcademicSemester,
   updateAlumni,
   updateExtracurricularActivity,
+  updateKokurikulerActivity,
   updateLearningCompetency,
   updateLearningObjective,
   updateMyAvatar,
@@ -821,6 +827,138 @@ app.put('/api/eskul-activities/:id/entries', requireAuth, async (req: AuthReques
   }
 });
 
+// Kokurikuler (3 Bentuk Kegiatan) routes
+app.put('/api/students/:id/kokurikuler', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const studentId = Number(req.params.id);
+    if (!Number.isInteger(studentId) || studentId <= 0) {
+      return res.status(400).json({ error: 'ID siswa tidak valid.' });
+    }
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    const saved = await replaceStudentKokurikulerEntries(req.ctx!, studentId, items);
+    res.json(saved);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Gagal menyimpan data kokurikuler.';
+    const status = msg.includes('Wali Kelas') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
+app.post('/api/kokurikuler-activities/seed-defaults', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const seeded = await seedDefaultKokurikulerActivities(req.ctx!);
+    res.status(201).json(seeded);
+  } catch (error: unknown) {
+    const msg =
+      error instanceof Error ? error.message : 'Gagal membuat 3 bentuk kegiatan kokurikuler awal.';
+    const status = msg.includes('Hanya Admin') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
+app.post('/api/kokurikuler-activities', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const body = req.body ?? {};
+    if (!body.name || typeof body.name !== 'string' || !body.name.trim()) {
+      return res.status(400).json({ error: 'Nama kegiatan kokurikuler wajib diisi.' });
+    }
+    const created = await createKokurikulerActivity(req.ctx!, {
+      activityForm: String(body.activityForm ?? ''),
+      name: String(body.name),
+      coachMemberId: body.coachMemberId ? Number(body.coachMemberId) : null,
+      description: String(body.description ?? ''),
+      sortOrder: Number(body.sortOrder ?? 10),
+    });
+    res.status(201).json(created);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Gagal menambah kegiatan kokurikuler.';
+    const status = msg.includes('Hanya Admin') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
+app.put('/api/kokurikuler-activities/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const activityId = Number(req.params.id);
+    if (!Number.isInteger(activityId) || activityId <= 0) {
+      return res.status(400).json({ error: 'ID kegiatan kokurikuler tidak valid.' });
+    }
+    const body = req.body ?? {};
+    const updated = await updateKokurikulerActivity(req.ctx!, activityId, {
+      activityForm: body.activityForm !== undefined ? String(body.activityForm) : undefined,
+      name: body.name !== undefined ? String(body.name) : undefined,
+      coachMemberId:
+        body.coachMemberId !== undefined
+          ? body.coachMemberId === null
+            ? null
+            : Number(body.coachMemberId)
+          : undefined,
+      description: body.description !== undefined ? String(body.description) : undefined,
+      sortOrder: body.sortOrder !== undefined ? Number(body.sortOrder) : undefined,
+    });
+    if (!updated) {
+      return res.status(404).json({ error: 'Kegiatan kokurikuler tidak ditemukan.' });
+    }
+    res.json(updated);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Gagal memperbarui kegiatan kokurikuler.';
+    const status = msg.includes('Hanya Admin') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
+app.delete('/api/kokurikuler-activities/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const activityId = Number(req.params.id);
+    if (!Number.isInteger(activityId) || activityId <= 0) {
+      return res.status(400).json({ error: 'ID kegiatan kokurikuler tidak valid.' });
+    }
+    const ok = await deleteKokurikulerActivity(req.ctx!, activityId);
+    if (!ok) {
+      return res.status(404).json({ error: 'Kegiatan kokurikuler tidak ditemukan.' });
+    }
+    res.json({ deleted: true });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Gagal menghapus kegiatan kokurikuler.';
+    const status = msg.includes('Hanya Admin') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
+app.put('/api/kokurikuler-activities/:id/entries', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const activityId = Number(req.params.id);
+    if (!Number.isInteger(activityId) || activityId <= 0) {
+      return res.status(400).json({ error: 'ID kegiatan kokurikuler tidak valid.' });
+    }
+    const participants = Array.isArray(req.body?.participants) ? req.body.participants : [];
+    if (participants.length > 500) {
+      return res.status(400).json({ error: 'Jumlah peserta terlalu banyak dalam satu kali simpan.' });
+    }
+    const rawClassId = req.body?.scopedClassId;
+    const scopedClassId =
+      rawClassId !== undefined && rawClassId !== null && Number(rawClassId) > 0
+        ? Number(rawClassId)
+        : null;
+    const activityName =
+      typeof req.body?.activityName === 'string' ? req.body.activityName.trim() : undefined;
+    const replaceOtherForms = Boolean(req.body?.replaceOtherForms);
+    const saved = await saveKokurikulerActivityEntries(
+      req.ctx!,
+      activityId,
+      participants,
+      scopedClassId,
+      { activityName, replaceOtherForms }
+    );
+    res.json(saved);
+  } catch (error: unknown) {
+    const msg =
+      error instanceof Error ? error.message : 'Gagal menyimpan penilaian kokurikuler.';
+    const status = msg.includes('Koordinator') || msg.includes('Wali Kelas') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
 // Subjects CRUD
 app.post('/api/subjects', requireAuth, async (req: AuthRequest, res) => {
   try {
@@ -1199,6 +1337,10 @@ app.post('/api/workspace/clear', requireAuth, async (req: AuthRequest, res) => {
       archiveLabel: typeof body.archiveLabel === 'string' ? body.archiveLabel : undefined,
       clearGradesAndAttendance: Boolean(body.clearGradesAndAttendance),
       clearStudentExtracurriculars: Boolean(body.clearStudentExtracurriculars),
+      clearStudentKokurikuler:
+        body.clearStudentKokurikuler !== undefined
+          ? Boolean(body.clearStudentKokurikuler)
+          : Boolean(body.clearStudentExtracurriculars),
       clearCpTp: Boolean(body.clearCpTp),
       clearStudents:
         body.clearStudents !== undefined

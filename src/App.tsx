@@ -7,6 +7,7 @@ import {
   BookOpen,
   ChevronDown,
   ClipboardList,
+  Compass,
   DatabaseBackup,
   FileSpreadsheet,
   GraduationCap,
@@ -35,6 +36,7 @@ import { SubjectsTab } from './components/SubjectsTab';
 import { CpTpTab } from './components/CpTpTab';
 import { AttendanceExtraTab } from './components/AttendanceExtraTab';
 import { ExtracurricularTab } from './components/ExtracurricularTab';
+import { KokurikulerTab } from './components/KokurikulerTab';
 import { LedgerTab } from './components/LedgerTab';
 import { IjazahTab } from './components/IjazahTab';
 import { PrintReportTab } from './components/PrintReportTab';
@@ -68,6 +70,7 @@ type TabKey =
   | 'cptp'
   | 'attendance'
   | 'extracurriculars'
+  | 'kokurikuler'
   | 'ledger'
   | 'ijazah'
   | 'cover'
@@ -384,6 +387,123 @@ export default function App() {
         await apiFetch(`/api/eskul-activities/${activityId}/entries`, {
           method: 'PUT',
           body: JSON.stringify({ participants }),
+        });
+        await loadWorkspace();
+      }
+    );
+  };
+
+  const handleSeedKokurikulerDefaults = async () => {
+    await runWithFeedback(
+      'Melengkapi 3 bentuk kegiatan kokurikuler...',
+      '3 bentuk kegiatan kokurikuler berhasil dilengkapi.',
+      async () => {
+        await apiFetch('/api/kokurikuler-activities/seed-defaults', { method: 'POST' });
+        await loadWorkspace();
+      }
+    );
+  };
+
+  const handleCreateKokurikulerActivity = async (payload: {
+    activityForm: string;
+    name: string;
+    coachMemberId: number | null;
+    description: string;
+    sortOrder: number;
+  }) => {
+    await runWithFeedback(
+      'Menambahkan kegiatan kokurikuler...',
+      'Kegiatan kokurikuler berhasil ditambahkan.',
+      async () => {
+        await apiFetch('/api/kokurikuler-activities', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        await loadWorkspace();
+      }
+    );
+  };
+
+  const handleUpdateKokurikulerActivity = async (
+    activityId: number,
+    payload: {
+      activityForm?: string;
+      name?: string;
+      coachMemberId?: number | null;
+      description?: string;
+      sortOrder?: number;
+    }
+  ) => {
+    await runWithFeedback(
+      'Memperbarui kegiatan kokurikuler...',
+      'Data kegiatan kokurikuler berhasil diperbarui.',
+      async () => {
+        await apiFetch(`/api/kokurikuler-activities/${activityId}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        await loadWorkspace();
+      }
+    );
+  };
+
+  const handleDeleteKokurikulerActivity = async (activityId: number) => {
+    await runWithFeedback(
+      'Menghapus kegiatan kokurikuler...',
+      'Kegiatan kokurikuler berhasil dihapus.',
+      async () => {
+        await apiFetch(`/api/kokurikuler-activities/${activityId}`, { method: 'DELETE' });
+        await loadWorkspace();
+      }
+    );
+  };
+
+  const handleSaveKokurikulerEntries = async (
+    activityId: number,
+    participants: Array<{
+      studentId: number;
+      predicate: string;
+      description: string;
+      activityName?: string;
+    }>,
+    scopedClassId?: number | null,
+    options?: { activityName?: string; replaceOtherForms?: boolean }
+  ) => {
+    await runWithFeedback(
+      'Menyimpan penilaian kokurikuler...',
+      'Penilaian kokurikuler berhasil disimpan.',
+      async () => {
+        await apiFetch(`/api/kokurikuler-activities/${activityId}/entries`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            participants,
+            scopedClassId,
+            activityName: options?.activityName,
+            replaceOtherForms: options?.replaceOtherForms,
+          }),
+        });
+        await loadWorkspace();
+      }
+    );
+  };
+
+  const handleSaveStudentKokurikuler = async (
+    studentId: number,
+    items: Array<{
+      activityId?: number | null;
+      activityForm: string;
+      activityName: string;
+      predicate: string;
+      description: string;
+    }>
+  ) => {
+    await runWithFeedback(
+      'Menyimpan capaian 3 bentuk kokurikuler murid...',
+      'Capaian kokurikuler murid berhasil disimpan.',
+      async () => {
+        await apiFetch(`/api/students/${studentId}/kokurikuler`, {
+          method: 'PUT',
+          body: JSON.stringify({ items }),
         });
         await loadWorkspace();
       }
@@ -780,6 +900,7 @@ export default function App() {
     archiveBeforeClear: boolean;
     clearGradesAndAttendance: boolean;
     clearStudentExtracurriculars: boolean;
+    clearStudentKokurikuler?: boolean;
     clearCpTp: boolean;
     clearStudents: boolean;
     clearClassesAndMajors: boolean;
@@ -797,6 +918,7 @@ export default function App() {
           deletedStudents: number;
           deletedGrades: number;
           deletedExtras: number;
+          deletedKokurikulerEntries?: number;
           deletedCps: number;
           deletedTps: number;
           deletedSubjects: number;
@@ -804,6 +926,7 @@ export default function App() {
           deletedMajors: number;
           deletedAssignments: number;
           deletedActivities: number;
+          deletedKokurikulerActivities?: number;
           deletedMembers: number;
         }>('/api/workspace/clear', {
           method: 'POST',
@@ -903,7 +1026,11 @@ export default function App() {
     if (workspace.currentMember.isAdmin || workspace.currentMember.assignments.length > 0) {
       views.push('mapel');
     }
-    if (workspace.currentMember.isAdmin || workspace.currentMember.coachedActivityIds.length > 0) {
+    if (
+      workspace.currentMember.isAdmin ||
+      workspace.currentMember.coachedActivityIds.length > 0 ||
+      (workspace.currentMember.coachedKokurikulerIds?.length ?? 0) > 0
+    ) {
       views.push('eskul');
     }
     if (views.length === 0) views.push('mapel');
@@ -927,7 +1054,7 @@ export default function App() {
       return `Akun ${workspace.user.email} tidak memiliki penugasan Wali Kelas. Menampilkan ruang kerja sesuai hak akses Anda.`;
     }
     if (requestedRoleView === 'eskul') {
-      return `Akun ${workspace.user.email} belum ditugaskan sebagai Pembina Ekstrakurikuler. Menampilkan ruang kerja sesuai hak akses Anda.`;
+      return `Akun ${workspace.user.email} belum ditugaskan sebagai Pembina Ekstrakurikuler atau Koordinator Kokurikuler. Menampilkan ruang kerja sesuai hak akses Anda.`;
     }
     return null;
   }, [workspace, requestedRoleView, availableRoleViews]);
@@ -959,8 +1086,9 @@ export default function App() {
           ],
         },
         {
-          category: 'Pembina Ekstrakurikuler',
+          category: 'Kokurikuler & Ekstrakurikuler',
           items: [
+            { id: 'kokurikuler' as TabKey, label: 'Kokurikuler (3 Bentuk)', icon: Compass },
             { id: 'extracurriculars' as TabKey, label: 'Ekstrakurikuler', icon: Award },
           ],
         },
@@ -1000,6 +1128,7 @@ export default function App() {
             { id: 'classes' as TabKey, label: 'Data Kelas', icon: Layers },
             { id: 'students' as TabKey, label: 'Data Murid', icon: Users },
             { id: 'grades' as TabKey, label: 'Perbaikan & Input Nilai', icon: FileSpreadsheet },
+            { id: 'kokurikuler' as TabKey, label: 'Kokurikuler (3 Bentuk)', icon: Compass },
             { id: 'attendance' as TabKey, label: 'Absensi & Catatan Wali', icon: ClipboardList },
           ],
         },
@@ -1023,14 +1152,33 @@ export default function App() {
     }
 
     if (effectiveRoleView === 'eskul') {
+      const eskulItems: Array<{ id: TabKey; label: string; icon: typeof Award }> = [];
+      if (
+        isAdmin ||
+        (workspace.currentMember.coachedKokurikulerIds?.length ?? 0) > 0 ||
+        workspace.currentMember.homeroomClassIds.length > 0
+      ) {
+        eskulItems.push({
+          id: 'kokurikuler',
+          label: 'Kokurikuler (3 Bentuk)',
+          icon: Compass,
+        });
+      }
+      if (isAdmin || workspace.currentMember.coachedActivityIds.length > 0) {
+        eskulItems.push({
+          id: 'extracurriculars',
+          label: 'Ekstrakurikuler',
+          icon: Award,
+        });
+      }
       return [
         {
           category: 'Utama',
           items: [{ id: 'overview' as TabKey, label: 'Ringkasan', icon: LayoutDashboard }],
         },
         {
-          category: 'Pembina Ekstrakurikuler',
-          items: [{ id: 'extracurriculars' as TabKey, label: 'Ekstrakurikuler', icon: Award }],
+          category: 'Kokurikuler & Ekstrakurikuler',
+          items: eskulItems,
         },
       ];
     }
@@ -1137,6 +1285,9 @@ export default function App() {
   }
   if (workspace.currentMember.coachedActivityIds.length > 0) {
     roleLabels.push('Pembina Eskul');
+  }
+  if ((workspace.currentMember.coachedKokurikulerIds?.length ?? 0) > 0) {
+    roleLabels.push('Koordinator Kokurikuler');
   }
 
   const renderRoleSwitcher = () => {
@@ -1575,6 +1726,26 @@ export default function App() {
               />
             )}
 
+          {activeTab === 'kokurikuler' &&
+            (workspace.currentMember.isAdmin ||
+              workspace.currentMember.homeroomClassIds.length > 0 ||
+              (workspace.currentMember.coachedKokurikulerIds?.length ?? 0) > 0) && (
+              <KokurikulerTab
+                currentMember={workspace.currentMember}
+                members={workspace.members}
+                classes={workspace.classes}
+                students={workspace.students}
+                activities={workspace.kokurikulerActivities ?? []}
+                entries={workspace.kokurikulerEntries ?? []}
+                onSeedDefaults={handleSeedKokurikulerDefaults}
+                onCreateActivity={handleCreateKokurikulerActivity}
+                onUpdateActivity={handleUpdateKokurikulerActivity}
+                onDeleteActivity={handleDeleteKokurikulerActivity}
+                onSaveActivityEntries={handleSaveKokurikulerEntries}
+                onSaveStudentEntries={handleSaveStudentKokurikuler}
+              />
+            )}
+
           {activeTab === 'ledger' && (
             <LedgerTab
               currentMember={workspace.currentMember}
@@ -1624,6 +1795,8 @@ export default function App() {
               subjects={workspace.subjects}
               grades={workspace.grades}
               extracurriculars={workspace.extracurriculars}
+              kokurikulerActivities={workspace.kokurikulerActivities ?? []}
+              kokurikulerEntries={workspace.kokurikulerEntries ?? []}
               selectedStudentId={selectedPrintStudentId}
               onSelectStudentId={setSelectedPrintStudentId}
               onTogglePublish={(st) =>

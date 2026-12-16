@@ -152,6 +152,10 @@ __export(schema_exports, {
   extracurricularsRelations: () => extracurricularsRelations,
   grades: () => grades,
   gradesRelations: () => gradesRelations,
+  kokurikulerActivities: () => kokurikulerActivities,
+  kokurikulerActivitiesRelations: () => kokurikulerActivitiesRelations,
+  kokurikulerEntries: () => kokurikulerEntries,
+  kokurikulerEntriesRelations: () => kokurikulerEntriesRelations,
   learningCompetencies: () => learningCompetencies,
   learningCompetenciesRelations: () => learningCompetenciesRelations,
   learningObjectives: () => learningObjectives,
@@ -425,6 +429,40 @@ var extracurriculars = pgTable("extracurriculars", {
   predicate: text("predicate").notNull(),
   description: text("description").notNull()
 });
+var kokurikulerActivities = pgTable(
+  "kokurikuler_activities",
+  {
+    id: serial("id").primaryKey(),
+    schoolId: integer("school_id").references(() => schools.id, { onDelete: "cascade" }).notNull(),
+    activityForm: text("activity_form").default("Pembelajaran Kolaboratif Lintas Disiplin Ilmu").notNull(),
+    name: text("name").notNull(),
+    coachMemberId: integer("coach_member_id").references(() => schoolMembers.id, {
+      onDelete: "set null"
+    }),
+    description: text("description").default("").notNull(),
+    sortOrder: integer("sort_order").default(1).notNull(),
+    createdAt: timestamp("created_at").defaultNow()
+  },
+  (table) => [
+    uniqueIndex("kokurikuler_activities_school_name_idx").on(
+      table.schoolId,
+      table.name
+    )
+  ]
+);
+var kokurikulerEntries = pgTable("kokurikuler_entries", {
+  id: serial("id").primaryKey(),
+  schoolId: integer("school_id").references(() => schools.id, { onDelete: "cascade" }).notNull(),
+  studentId: integer("student_id").references(() => students.id, { onDelete: "cascade" }).notNull(),
+  activityId: integer("activity_id").references(() => kokurikulerActivities.id, {
+    onDelete: "set null"
+  }),
+  activityForm: text("activity_form").default("").notNull(),
+  activityName: text("activity_name").notNull(),
+  predicate: text("predicate").default("Baik").notNull(),
+  description: text("description").default("").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow()
+});
 var semesterBackups = pgTable("semester_backups", {
   id: serial("id").primaryKey(),
   schoolId: integer("school_id").references(() => schools.id, { onDelete: "cascade" }).notNull(),
@@ -451,6 +489,8 @@ var schoolsRelations = relations(schools, ({ many }) => ({
   alumni: many(alumni),
   subjects: many(subjects),
   extracurricularActivities: many(extracurricularActivities),
+  kokurikulerActivities: many(kokurikulerActivities),
+  kokurikulerEntries: many(kokurikulerEntries),
   semesterBackups: many(semesterBackups)
 }));
 var schoolMajorsRelations = relations(schoolMajors, ({ one, many }) => ({
@@ -604,6 +644,34 @@ var semesterBackupsRelations = relations(semesterBackups, ({ one }) => ({
     references: [schools.id]
   })
 }));
+var kokurikulerActivitiesRelations = relations(
+  kokurikulerActivities,
+  ({ one, many }) => ({
+    school: one(schools, {
+      fields: [kokurikulerActivities.schoolId],
+      references: [schools.id]
+    }),
+    coachMember: one(schoolMembers, {
+      fields: [kokurikulerActivities.coachMemberId],
+      references: [schoolMembers.id]
+    }),
+    entries: many(kokurikulerEntries)
+  })
+);
+var kokurikulerEntriesRelations = relations(kokurikulerEntries, ({ one }) => ({
+  school: one(schools, {
+    fields: [kokurikulerEntries.schoolId],
+    references: [schools.id]
+  }),
+  student: one(students, {
+    fields: [kokurikulerEntries.studentId],
+    references: [students.id]
+  }),
+  activity: one(kokurikulerActivities, {
+    fields: [kokurikulerEntries.activityId],
+    references: [kokurikulerActivities.id]
+  })
+}));
 
 // src/db/index.ts
 function createPoolFromDatabaseUrl(rawUrl) {
@@ -644,6 +712,26 @@ var pool = createPool();
 var db = drizzle(pool, { schema: schema_exports });
 
 // src/db/repository.ts
+var DEFAULT_KOKURIKULER_ACTIVITIES = [
+  {
+    activityForm: "Pembelajaran Kolaboratif Lintas Disiplin Ilmu",
+    name: "Proyek Kokurikuler Lintas Mata Pelajaran",
+    description: "Mengintegrasikan pemahaman lintas mata pelajaran melalui proyek kolaboratif kontekstual dan bermakna.",
+    sortOrder: 1
+  },
+  {
+    activityForm: "Gerakan 7 Kebiasaan Anak Indonesia Hebat (7KAIH)",
+    name: "Pembiasaan 7 Kebiasaan Anak Indonesia Hebat",
+    description: "Membiasakan bangun pagi, beribadah, berolahraga, makan sehat & bergizi, gemar belajar, bermasyarakat, dan tidur cepat.",
+    sortOrder: 2
+  },
+  {
+    activityForm: "Cara Lainnya (Proyek / Budaya Sekolah)",
+    name: "Penguatan Budaya Sekolah & Profil Lulusan",
+    description: "Kegiatan kokurikuler terstruktur berbasis budaya positif sekolah, literasi, numerasi, dan penguatan karakter.",
+    sortOrder: 3
+  }
+];
 function normalizeSubjectCategoryValue(category) {
   const trimmed = String(category ?? "").trim();
   if (!trimmed) return "Kelompok A (Umum)";
@@ -1042,6 +1130,35 @@ async function seedFreshSchoolWorkspace(user) {
         description: "Aktif mengikuti latihan rutin dan kegiatan kepramukaan sekolah."
       }))
     );
+    const insertedKokurikulerActivities = await tx.insert(kokurikulerActivities).values(
+      DEFAULT_KOKURIKULER_ACTIVITIES.map((k) => ({
+        schoolId: createdSchool.id,
+        activityForm: k.activityForm,
+        name: k.name,
+        coachMemberId: k.sortOrder === 1 ? ownerMember.id : null,
+        description: k.description,
+        sortOrder: k.sortOrder
+      }))
+    ).returning();
+    if (insertedKokurikulerActivities.length > 0) {
+      const kokuSeedEntries = [];
+      for (const st of insertedStudents) {
+        for (const kAct of insertedKokurikulerActivities) {
+          kokuSeedEntries.push({
+            schoolId: createdSchool.id,
+            studentId: st.id,
+            activityId: kAct.id,
+            activityForm: kAct.activityForm,
+            activityName: kAct.name,
+            predicate: "Baik",
+            description: `Berpartisipasi aktif dalam kegiatan ${kAct.name} (${kAct.activityForm}).`
+          });
+        }
+      }
+      if (kokuSeedEntries.length > 0) {
+        await tx.insert(kokurikulerEntries).values(kokuSeedEntries);
+      }
+    }
     return { schoolId: createdSchool.id, member: ownerMember };
   });
 }
@@ -1077,7 +1194,7 @@ async function getOrCreateUserContext(uid, email, name) {
         member = seeded.member;
       }
     }
-    const [homeroomRows, assignmentRows, coachedRows] = await Promise.all([
+    const [homeroomRows, assignmentRows, coachedRows, coachedKokuRows] = await Promise.all([
       db.select({ id: classes.id }).from(classes).where(and(eq(classes.schoolId, schoolId), eq(classes.homeroomMemberId, member.id))),
       db.select({
         subjectId: teachingAssignments.subjectId,
@@ -1092,6 +1209,12 @@ async function getOrCreateUserContext(uid, email, name) {
         and(
           eq(extracurricularActivities.schoolId, schoolId),
           eq(extracurricularActivities.coachMemberId, member.id)
+        )
+      ),
+      db.select({ id: kokurikulerActivities.id }).from(kokurikulerActivities).where(
+        and(
+          eq(kokurikulerActivities.schoolId, schoolId),
+          eq(kokurikulerActivities.coachMemberId, member.id)
         )
       )
     ]);
@@ -1114,7 +1237,8 @@ async function getOrCreateUserContext(uid, email, name) {
       },
       homeroomClassIds: homeroomRows.map((c) => c.id),
       assignments: assignmentRows,
-      coachedActivityIds: coachedRows.map((a) => a.id)
+      coachedActivityIds: coachedRows.map((a) => a.id),
+      coachedKokurikulerIds: coachedKokuRows.map((k) => k.id)
     };
   } catch (error) {
     console.error("Failed to getOrCreateUserContext:", error);
@@ -1136,6 +1260,8 @@ async function getWorkspaceData(ctx) {
       gradeRows,
       rawActivityRows,
       extraRows,
+      rawKokurikulerActivityRows,
+      kokurikulerEntryRows,
       semesterBackupRows,
       alumniRows
     ] = await Promise.all([
@@ -1151,6 +1277,8 @@ async function getWorkspaceData(ctx) {
       db.select().from(grades).where(eq(grades.schoolId, ctx.schoolId)),
       db.select().from(extracurricularActivities).where(eq(extracurricularActivities.schoolId, ctx.schoolId)).orderBy(asc(extracurricularActivities.sortOrder), asc(extracurricularActivities.id)),
       db.select().from(extracurriculars).where(eq(extracurriculars.schoolId, ctx.schoolId)).orderBy(asc(extracurriculars.id)),
+      db.select().from(kokurikulerActivities).where(eq(kokurikulerActivities.schoolId, ctx.schoolId)).orderBy(asc(kokurikulerActivities.sortOrder), asc(kokurikulerActivities.id)),
+      db.select().from(kokurikulerEntries).where(eq(kokurikulerEntries.schoolId, ctx.schoolId)).orderBy(asc(kokurikulerEntries.id)),
       ctx.member.isAdmin || ctx.homeroomClassIds.length > 0 ? db.select({
         id: semesterBackups.id,
         schoolId: semesterBackups.schoolId,
@@ -1224,13 +1352,30 @@ async function getWorkspaceData(ctx) {
         activityRows = await db.select().from(extracurricularActivities).where(eq(extracurricularActivities.schoolId, ctx.schoolId)).orderBy(asc(extracurricularActivities.sortOrder), asc(extracurricularActivities.id));
       }
     }
+    let kokurikulerActivityRows = rawKokurikulerActivityRows;
+    if (kokurikulerActivityRows.length === 0) {
+      await db.insert(kokurikulerActivities).values(
+        DEFAULT_KOKURIKULER_ACTIVITIES.map((k) => ({
+          schoolId: ctx.schoolId,
+          activityForm: k.activityForm,
+          name: k.name,
+          coachMemberId: null,
+          description: k.description,
+          sortOrder: k.sortOrder
+        }))
+      ).onConflictDoNothing();
+      kokurikulerActivityRows = await db.select().from(kokurikulerActivities).where(eq(kokurikulerActivities.schoolId, ctx.schoolId)).orderBy(asc(kokurikulerActivities.sortOrder), asc(kokurikulerActivities.id));
+    }
     const isAdmin = ctx.member.isAdmin;
     const homeroomSet = new Set(ctx.homeroomClassIds);
     const assignedClassSet = new Set(ctx.assignments.map((a) => a.classId));
     const coachedSet = new Set(
       activityRows.filter((a) => a.coachMemberId === ctx.member.id).map((a) => a.id)
     );
-    const isCoach = coachedSet.size > 0;
+    const coachedKokurikulerSet = new Set(
+      kokurikulerActivityRows.filter((a) => a.coachMemberId === ctx.member.id).map((a) => a.id)
+    );
+    const isCoach = coachedSet.size > 0 || coachedKokurikulerSet.size > 0;
     const visibleClassSet = /* @__PURE__ */ new Set([...ctx.homeroomClassIds, ...assignedClassSet]);
     const assignedSubjectSet = new Set(ctx.assignments.map((a) => a.subjectId));
     const visibleClasses = isAdmin || isCoach ? classRows : classRows.filter((c) => visibleClassSet.has(c.id));
@@ -1270,12 +1415,19 @@ async function getWorkspaceData(ctx) {
       const st = visibleStudents.find((s) => s.id === e.studentId);
       return Boolean(st && st.classId !== null && homeroomSet.has(st.classId));
     });
+    const visibleKokurikulerActivities = isAdmin || homeroomSet.size > 0 ? kokurikulerActivityRows : kokurikulerActivityRows.filter((a) => coachedKokurikulerSet.has(a.id));
+    const visibleKokurikulerEntries = isAdmin ? kokurikulerEntryRows : kokurikulerEntryRows.filter((e) => {
+      if (e.activityId && coachedKokurikulerSet.has(e.activityId)) return true;
+      const st = visibleStudents.find((s) => s.id === e.studentId);
+      return Boolean(st && st.classId !== null && homeroomSet.has(st.classId));
+    });
     return {
       currentMember: {
         ...ctx.member,
         homeroomClassIds: ctx.homeroomClassIds,
         assignments: ctx.assignments,
-        coachedActivityIds: [...coachedSet]
+        coachedActivityIds: [...coachedSet],
+        coachedKokurikulerIds: [...coachedKokurikulerSet]
       },
       schoolSettings: settingsRows[0] ?? null,
       majors: majorRows,
@@ -1300,6 +1452,8 @@ async function getWorkspaceData(ctx) {
       grades: visibleGrades,
       extracurricularActivities: visibleActivities,
       extracurriculars: visibleExtras,
+      kokurikulerActivities: visibleKokurikulerActivities,
+      kokurikulerEntries: visibleKokurikulerEntries,
       semesterBackups: (() => {
         const currentUserEmail = (ctx.user.email || ctx.member.email || "").trim().toLowerCase();
         return semesterBackupRows.map((b) => {
@@ -2449,6 +2603,307 @@ async function saveExtracurricularActivityEntries(ctx, activityId, participants)
     throw new Error("Gagal menyimpan penilaian ekstrakurikuler.", { cause: error });
   }
 }
+async function seedDefaultKokurikulerActivities(ctx) {
+  if (!ctx.member.isAdmin) {
+    throw new Error("Hanya Admin Sekolah yang dapat membuat 3 bentuk kegiatan kokurikuler awal.");
+  }
+  try {
+    await db.insert(kokurikulerActivities).values(
+      DEFAULT_KOKURIKULER_ACTIVITIES.map((k) => ({
+        schoolId: ctx.schoolId,
+        activityForm: k.activityForm,
+        name: k.name,
+        coachMemberId: null,
+        description: k.description,
+        sortOrder: k.sortOrder
+      }))
+    ).onConflictDoNothing();
+    return await db.select().from(kokurikulerActivities).where(eq(kokurikulerActivities.schoolId, ctx.schoolId)).orderBy(asc(kokurikulerActivities.sortOrder), asc(kokurikulerActivities.id));
+  } catch (error) {
+    console.error("Failed to seedDefaultKokurikulerActivities:", error);
+    throw new Error("Gagal membuat 3 bentuk kegiatan kokurikuler default.", { cause: error });
+  }
+}
+async function createKokurikulerActivity(ctx, data) {
+  if (!ctx.member.isAdmin) {
+    throw new Error("Hanya Admin Sekolah yang dapat menambah kegiatan kokurikuler.");
+  }
+  const cleanName = String(data.name ?? "").trim();
+  const cleanForm = String(data.activityForm ?? "").trim() || DEFAULT_KOKURIKULER_ACTIVITIES[0].activityForm;
+  if (!cleanName) {
+    throw new Error("Nama kegiatan kokurikuler wajib diisi.");
+  }
+  try {
+    let validCoachId = null;
+    if (data.coachMemberId) {
+      const mRows = await db.select({ id: schoolMembers.id }).from(schoolMembers).where(
+        and(
+          eq(schoolMembers.id, data.coachMemberId),
+          eq(schoolMembers.schoolId, ctx.schoolId)
+        )
+      ).limit(1);
+      validCoachId = mRows[0]?.id ?? null;
+    }
+    const [created] = await db.insert(kokurikulerActivities).values({
+      schoolId: ctx.schoolId,
+      activityForm: cleanForm,
+      name: cleanName,
+      coachMemberId: validCoachId,
+      description: String(data.description ?? "").trim(),
+      sortOrder: Math.max(1, Math.round(data.sortOrder ?? 1))
+    }).returning();
+    return created;
+  } catch (error) {
+    console.error("Failed to createKokurikulerActivity:", error);
+    throw new Error("Gagal menambah kegiatan kokurikuler (pastikan nama kegiatan belum dipakai).", {
+      cause: error
+    });
+  }
+}
+async function updateKokurikulerActivity(ctx, activityId, data) {
+  if (!ctx.member.isAdmin) {
+    throw new Error("Hanya Admin Sekolah yang dapat mengubah data kegiatan kokurikuler.");
+  }
+  try {
+    let coachValue = void 0;
+    if (data.coachMemberId !== void 0) {
+      if (data.coachMemberId === null) {
+        coachValue = null;
+      } else {
+        const mRows = await db.select({ id: schoolMembers.id }).from(schoolMembers).where(
+          and(
+            eq(schoolMembers.id, data.coachMemberId),
+            eq(schoolMembers.schoolId, ctx.schoolId)
+          )
+        ).limit(1);
+        coachValue = mRows[0]?.id ?? null;
+      }
+    }
+    const existingRows = await db.select().from(kokurikulerActivities).where(
+      and(
+        eq(kokurikulerActivities.id, activityId),
+        eq(kokurikulerActivities.schoolId, ctx.schoolId)
+      )
+    ).limit(1);
+    const existing = existingRows[0];
+    if (!existing) return null;
+    const nextForm = data.activityForm !== void 0 && data.activityForm.trim() ? data.activityForm.trim() : existing.activityForm;
+    const nextName = data.name !== void 0 && data.name.trim() ? data.name.trim() : existing.name;
+    const [updated] = await db.update(kokurikulerActivities).set({
+      activityForm: nextForm,
+      name: nextName,
+      coachMemberId: coachValue,
+      description: data.description !== void 0 ? data.description.trim() : void 0,
+      sortOrder: data.sortOrder !== void 0 ? Math.max(1, Math.round(data.sortOrder)) : void 0
+    }).where(
+      and(
+        eq(kokurikulerActivities.id, activityId),
+        eq(kokurikulerActivities.schoolId, ctx.schoolId)
+      )
+    ).returning();
+    if (updated && (nextName !== existing.name || nextForm !== existing.activityForm)) {
+      await db.update(kokurikulerEntries).set({
+        activityForm: nextForm,
+        activityName: nextName,
+        activityId: updated.id,
+        updatedAt: /* @__PURE__ */ new Date()
+      }).where(
+        and(
+          eq(kokurikulerEntries.schoolId, ctx.schoolId),
+          or(
+            eq(kokurikulerEntries.activityId, activityId),
+            eq(kokurikulerEntries.activityName, existing.name)
+          )
+        )
+      );
+    }
+    return updated ?? null;
+  } catch (error) {
+    console.error("Failed to updateKokurikulerActivity:", error);
+    throw new Error("Gagal memperbarui kegiatan kokurikuler.", { cause: error });
+  }
+}
+async function deleteKokurikulerActivity(ctx, activityId) {
+  if (!ctx.member.isAdmin) {
+    throw new Error("Hanya Admin Sekolah yang dapat menghapus kegiatan kokurikuler.");
+  }
+  try {
+    const deleted = await db.delete(kokurikulerActivities).where(
+      and(
+        eq(kokurikulerActivities.id, activityId),
+        eq(kokurikulerActivities.schoolId, ctx.schoolId)
+      )
+    ).returning({ id: kokurikulerActivities.id });
+    return deleted.length > 0;
+  } catch (error) {
+    console.error("Failed to deleteKokurikulerActivity:", error);
+    throw new Error("Gagal menghapus kegiatan kokurikuler.", { cause: error });
+  }
+}
+async function saveKokurikulerActivityEntries(ctx, activityId, participants, scopedClassId, options) {
+  try {
+    const actRows = await db.select().from(kokurikulerActivities).where(
+      and(
+        eq(kokurikulerActivities.id, activityId),
+        eq(kokurikulerActivities.schoolId, ctx.schoolId)
+      )
+    ).limit(1);
+    const activity = actRows[0];
+    if (!activity) {
+      throw new Error("Kegiatan kokurikuler tidak ditemukan.");
+    }
+    const isAdminOrCoach = ctx.member.isAdmin || activity.coachMemberId === ctx.member.id;
+    const isHomeroom = ctx.homeroomClassIds.length > 0;
+    if (!isAdminOrCoach && !isHomeroom) {
+      throw new Error(
+        "Hanya Admin, Koordinator Kokurikuler, atau Wali Kelas yang dapat menilai kegiatan ini."
+      );
+    }
+    if (!isAdminOrCoach && scopedClassId && !ctx.homeroomClassIds.includes(scopedClassId)) {
+      throw new Error("Wali Kelas hanya dapat menilai kokurikuler untuk kelas perwaliannya.");
+    }
+    const schoolStudents = await db.select({ id: students.id, classId: students.classId }).from(students).where(eq(students.schoolId, ctx.schoolId));
+    const allowedStudentIds = /* @__PURE__ */ new Set();
+    for (const st of schoolStudents) {
+      if (scopedClassId) {
+        if (st.classId === scopedClassId) allowedStudentIds.add(st.id);
+      } else if (!isAdminOrCoach) {
+        if (st.classId !== null && ctx.homeroomClassIds.includes(st.classId)) {
+          allowedStudentIds.add(st.id);
+        }
+      } else {
+        allowedStudentIds.add(st.id);
+      }
+    }
+    const defaultScopedActivityName = String(options?.activityName ?? "").trim() || activity.name;
+    const replaceOtherForms = Boolean(options?.replaceOtherForms);
+    return await db.transaction(async (tx) => {
+      const targetIds = [...allowedStudentIds];
+      if (replaceOtherForms) {
+        const checkedIds = participants.map((p) => Number(p.studentId)).filter((sid) => allowedStudentIds.has(sid));
+        if (checkedIds.length > 0) {
+          await tx.delete(kokurikulerEntries).where(
+            and(
+              eq(kokurikulerEntries.schoolId, ctx.schoolId),
+              inArray(kokurikulerEntries.studentId, checkedIds)
+            )
+          );
+        }
+      }
+      if (scopedClassId || !isAdminOrCoach) {
+        if (targetIds.length > 0) {
+          await tx.delete(kokurikulerEntries).where(
+            and(
+              eq(kokurikulerEntries.schoolId, ctx.schoolId),
+              inArray(kokurikulerEntries.studentId, targetIds),
+              or(
+                eq(kokurikulerEntries.activityId, activity.id),
+                eq(kokurikulerEntries.activityName, activity.name)
+              )
+            )
+          );
+        }
+      } else {
+        await tx.delete(kokurikulerEntries).where(
+          and(
+            eq(kokurikulerEntries.schoolId, ctx.schoolId),
+            or(
+              eq(kokurikulerEntries.activityId, activity.id),
+              eq(kokurikulerEntries.activityName, activity.name)
+            )
+          )
+        );
+      }
+      const seenStudentIds = /* @__PURE__ */ new Set();
+      const cleanRows = [];
+      for (const item of participants) {
+        const sid = Number(item.studentId);
+        if (!allowedStudentIds.has(sid) || seenStudentIds.has(sid)) continue;
+        seenStudentIds.add(sid);
+        const resolvedName = String(item.activityName ?? "").trim() || defaultScopedActivityName;
+        cleanRows.push({
+          schoolId: ctx.schoolId,
+          studentId: sid,
+          activityId: activity.id,
+          activityForm: activity.activityForm,
+          activityName: resolvedName,
+          predicate: String(item.predicate ?? "Baik").trim() || "Baik",
+          description: String(item.description ?? "").trim() || `Menunjukkan capaian baik dalam kegiatan ${resolvedName} (${activity.activityForm}).`,
+          updatedAt: /* @__PURE__ */ new Date()
+        });
+      }
+      if (cleanRows.length > 0) {
+        await tx.insert(kokurikulerEntries).values(cleanRows);
+      }
+      return await tx.select().from(kokurikulerEntries).where(
+        and(
+          eq(kokurikulerEntries.schoolId, ctx.schoolId),
+          eq(kokurikulerEntries.activityId, activity.id)
+        )
+      ).orderBy(asc(kokurikulerEntries.id));
+    });
+  } catch (error) {
+    console.error("Failed to saveKokurikulerActivityEntries:", error);
+    if (error instanceof Error && (error.message.includes("Koordinator") || error.message.includes("Wali Kelas") || error.message.includes("tidak ditemukan"))) {
+      throw error;
+    }
+    throw new Error("Gagal menyimpan penilaian kokurikuler.", { cause: error });
+  }
+}
+async function replaceStudentKokurikulerEntries(ctx, studentId, items) {
+  try {
+    const owned = await db.select({ id: students.id, classId: students.classId }).from(students).where(and(eq(students.id, studentId), eq(students.schoolId, ctx.schoolId))).limit(1);
+    const st = owned[0];
+    if (!st) {
+      throw new Error("Siswa tidak ditemukan.");
+    }
+    if (!ctx.member.isAdmin && (st.classId === null || !ctx.homeroomClassIds.includes(st.classId))) {
+      throw new Error("Hanya Wali Kelas atau Admin yang dapat mengubah nilai kokurikuler siswa ini.");
+    }
+    const masterActivities = await db.select().from(kokurikulerActivities).where(eq(kokurikulerActivities.schoolId, ctx.schoolId));
+    const activityById = new Map(masterActivities.map((a) => [a.id, a]));
+    const activityByName = new Map(
+      masterActivities.map((a) => [a.name.trim().toLowerCase(), a])
+    );
+    return await db.transaction(async (tx) => {
+      await tx.delete(kokurikulerEntries).where(
+        and(
+          eq(kokurikulerEntries.studentId, studentId),
+          eq(kokurikulerEntries.schoolId, ctx.schoolId)
+        )
+      );
+      const cleanItems = [];
+      for (const item of items) {
+        const rawName = String(item.activityName ?? "").trim();
+        const rawForm = String(item.activityForm ?? "").trim();
+        if (!rawName && !rawForm) continue;
+        const matchedById = item.activityId ? activityById.get(Number(item.activityId)) : void 0;
+        const matchedByName = rawName ? activityByName.get(rawName.toLowerCase()) : void 0;
+        const matched = matchedById ?? matchedByName;
+        const finalForm = rawForm || matched?.activityForm || DEFAULT_KOKURIKULER_ACTIVITIES[0].activityForm;
+        const finalName = rawName || matched?.name || finalForm;
+        cleanItems.push({
+          schoolId: ctx.schoolId,
+          studentId,
+          activityId: matched?.id ?? null,
+          activityForm: finalForm,
+          activityName: finalName,
+          predicate: String(item.predicate ?? "Baik").trim() || "Baik",
+          description: String(item.description ?? "").trim() || `Menunjukkan capaian baik dalam kegiatan ${finalName} (${finalForm}).`,
+          updatedAt: /* @__PURE__ */ new Date()
+        });
+      }
+      if (cleanItems.length === 0) return [];
+      return await tx.insert(kokurikulerEntries).values(cleanItems).returning();
+    });
+  } catch (error) {
+    console.error("Failed to replaceStudentKokurikulerEntries:", error);
+    if (error instanceof Error && (error.message.includes("Wali Kelas") || error.message.includes("tidak ditemukan"))) {
+      throw error;
+    }
+    throw new Error("Gagal menyimpan data kokurikuler siswa.", { cause: error });
+  }
+}
 async function lookupPublicReport(nisn) {
   try {
     const cleanNisn = nisn.trim();
@@ -2461,11 +2916,21 @@ async function lookupPublicReport(nisn) {
     ).limit(1);
     const student = studentRows[0];
     if (!student || !student.schoolId) return null;
-    const [settingsRows, subjectRows, gradeRows, extraRows, classRows] = await Promise.all([
+    const [
+      settingsRows,
+      subjectRows,
+      gradeRows,
+      extraRows,
+      kokuActivityRows,
+      kokuEntryRows,
+      classRows
+    ] = await Promise.all([
       db.select().from(schoolSettings).where(eq(schoolSettings.schoolId, student.schoolId)).limit(1),
       db.select().from(subjects).where(eq(subjects.schoolId, student.schoolId)).orderBy(asc(subjects.sortOrder)),
       db.select().from(grades).where(eq(grades.studentId, student.id)),
       db.select().from(extracurriculars).where(eq(extracurriculars.studentId, student.id)),
+      db.select().from(kokurikulerActivities).where(eq(kokurikulerActivities.schoolId, student.schoolId)).orderBy(asc(kokurikulerActivities.sortOrder), asc(kokurikulerActivities.id)),
+      db.select().from(kokurikulerEntries).where(eq(kokurikulerEntries.studentId, student.id)).orderBy(asc(kokurikulerEntries.id)),
       student.classId ? db.select().from(classes).where(eq(classes.id, student.classId)).limit(1) : Promise.resolve([])
     ]);
     const settings = settingsRows[0];
@@ -2495,7 +2960,9 @@ async function lookupPublicReport(nisn) {
       student: safeStudent,
       subjects: subjectRows,
       grades: gradeRows,
-      extracurriculars: extraRows
+      extracurriculars: extraRows,
+      kokurikulerActivities: kokuActivityRows,
+      kokurikulerEntries: kokuEntryRows
     };
   } catch (error) {
     console.error("Failed to lookupPublicReport:", error);
@@ -2546,6 +3013,9 @@ async function exportBackupSnapshot(ctx) {
       const homeroomGrades = workspace.grades.filter((g) => homeroomStudentIds.has(g.studentId));
       const homeroomExtras = workspace.extracurriculars.filter(
         (ext) => homeroomStudentIds.has(ext.studentId)
+      );
+      const homeroomKokurikuler = (workspace.kokurikulerEntries ?? []).filter(
+        (entry) => homeroomStudentIds.has(entry.studentId)
       );
       return {
         version: 1,
@@ -2633,6 +3103,14 @@ async function exportBackupSnapshot(ctx) {
             activityName: ext.activityName,
             predicate: ext.predicate,
             description: ext.description
+          })),
+          kokurikulerEntries: homeroomKokurikuler.map((entry) => ({
+            studentId: entry.studentId,
+            activityId: entry.activityId ?? null,
+            activityForm: entry.activityForm,
+            activityName: entry.activityName,
+            predicate: entry.predicate,
+            description: entry.description
           }))
         }
       };
@@ -2763,6 +3241,23 @@ async function exportBackupSnapshot(ctx) {
           predicate: ext.predicate,
           description: ext.description
         })),
+        kokurikulerActivities: (workspace.kokurikulerActivities ?? []).map((act) => ({
+          id: act.id,
+          activityForm: act.activityForm,
+          name: act.name,
+          coachMemberId: act.coachMemberId,
+          coachMemberEmail: act.coachMemberId ? memberEmailById.get(act.coachMemberId) ?? null : null,
+          description: act.description,
+          sortOrder: act.sortOrder
+        })),
+        kokurikulerEntries: (workspace.kokurikulerEntries ?? []).map((entry) => ({
+          studentId: entry.studentId,
+          activityId: entry.activityId ?? null,
+          activityForm: entry.activityForm,
+          activityName: entry.activityName,
+          predicate: entry.predicate,
+          description: entry.description
+        })),
         alumni: (workspace.alumni ?? []).map((a) => ({
           nis: a.nis,
           nisn: a.nisn,
@@ -2804,6 +3299,7 @@ async function restoreHomeroomBackupSnapshot(ctx, payload) {
   const rawTps = Array.isArray(payload.data.learningObjectives) ? payload.data.learningObjectives : [];
   const rawGrades = Array.isArray(payload.data.grades) ? payload.data.grades : [];
   const rawExtras = Array.isArray(payload.data.extracurriculars) ? payload.data.extracurriculars : [];
+  const rawKokurikulerEntries = Array.isArray(payload.data.kokurikulerEntries) ? payload.data.kokurikulerEntries : [];
   const rawBackedClasses = Array.isArray(payload.data.classes) ? payload.data.classes : [];
   if (rawStudents.length > 1e3 || rawSubjects.length > 100 || rawGrades.length > 2e4 || rawExtras.length > 5e3) {
     throw new Error("Ukuran data di dalam file backup melebihi batas yang diizinkan.");
@@ -2859,16 +3355,23 @@ async function restoreHomeroomBackupSnapshot(ctx, payload) {
         "File backup ini milik kelas lain dan bukan kelas perwalian Anda. Pemulihan dibatalkan."
       );
     }
-    const [liveSubjects, liveTps, liveActivities, existingHomeroomStudents] = await Promise.all([
+    const [liveSubjects, liveTps, liveActivities, liveKokuActivities, existingHomeroomStudents] = await Promise.all([
       tx.select().from(subjects).where(eq(subjects.schoolId, ctx.schoolId)),
       tx.select().from(learningObjectives).where(eq(learningObjectives.schoolId, ctx.schoolId)),
       tx.select().from(extracurricularActivities).where(eq(extracurricularActivities.schoolId, ctx.schoolId)),
+      tx.select().from(kokurikulerActivities).where(eq(kokurikulerActivities.schoolId, ctx.schoolId)),
       tx.select({ id: students.id }).from(students).where(
         and(eq(students.schoolId, ctx.schoolId), inArray(students.classId, homeroomClassIds))
       )
     ]);
     const existingStudentIds = existingHomeroomStudents.map((s) => s.id);
     if (existingStudentIds.length > 0) {
+      await tx.delete(kokurikulerEntries).where(
+        and(
+          eq(kokurikulerEntries.schoolId, ctx.schoolId),
+          inArray(kokurikulerEntries.studentId, existingStudentIds)
+        )
+      );
       await tx.delete(extracurriculars).where(
         and(
           eq(extracurriculars.schoolId, ctx.schoolId),
@@ -3036,6 +3539,29 @@ async function restoreHomeroomBackupSnapshot(ctx, payload) {
     if (extraInserts.length > 0) {
       await tx.insert(extracurriculars).values(extraInserts);
     }
+    const liveKokuByName = new Map(
+      liveKokuActivities.map((a) => [a.name.trim().toLowerCase(), a])
+    );
+    const kokuInserts = [];
+    for (const entry of rawKokurikulerEntries) {
+      const newStudentId = studentIdMap.get(Number(entry.studentId));
+      if (!newStudentId || !entry.activityName || !String(entry.activityName).trim()) continue;
+      const cleanName = String(entry.activityName).trim();
+      const matched = liveKokuByName.get(cleanName.toLowerCase());
+      kokuInserts.push({
+        schoolId: ctx.schoolId,
+        studentId: newStudentId,
+        activityId: matched?.id ?? null,
+        activityForm: String(entry.activityForm ?? matched?.activityForm ?? "").trim(),
+        activityName: cleanName,
+        predicate: String(entry.predicate ?? "Baik").trim(),
+        description: String(entry.description ?? "-").trim(),
+        updatedAt: /* @__PURE__ */ new Date()
+      });
+    }
+    if (kokuInserts.length > 0) {
+      await tx.insert(kokurikulerEntries).values(kokuInserts);
+    }
     return {
       studentsCount: insertedStudentsCount,
       subjectsCount: liveSubjects.length,
@@ -3068,6 +3594,7 @@ async function restoreBackupSnapshot(ctx, payload) {
     const hasClasses = Array.isArray(payload.data.classes);
     const hasAssignments = Array.isArray(payload.data.teachingAssignments);
     const hasActivities = Array.isArray(payload.data.extracurricularActivities);
+    const hasKokurikulerActivities = Array.isArray(payload.data.kokurikulerActivities);
     const hasAlumni = Array.isArray(payload.data.alumni);
     const rawMembers = hasMembers ? payload.data.members : [];
     const rawMajors = hasMajors ? payload.data.majors : [];
@@ -3078,14 +3605,22 @@ async function restoreBackupSnapshot(ctx, payload) {
     const rawGrades = Array.isArray(payload.data.grades) ? payload.data.grades : [];
     const rawActivities = hasActivities ? payload.data.extracurricularActivities : [];
     const rawExtras = Array.isArray(payload.data.extracurriculars) ? payload.data.extracurriculars : [];
+    const rawKokurikulerActivities = hasKokurikulerActivities ? payload.data.kokurikulerActivities : [];
+    const rawKokurikulerEntries = Array.isArray(payload.data.kokurikulerEntries) ? payload.data.kokurikulerEntries : [];
     const rawAlumni = hasAlumni ? payload.data.alumni : [];
-    if (rawMembers.length > 500 || rawStudents.length > 1e3 || rawSubjects.length > 100 || rawGrades.length > 2e4 || rawExtras.length > 5e3 || rawAlumni.length > 5e3) {
+    if (rawMembers.length > 500 || rawStudents.length > 1e3 || rawSubjects.length > 100 || rawGrades.length > 2e4 || rawExtras.length > 5e3 || rawKokurikulerEntries.length > 5e3 || rawAlumni.length > 5e3) {
       throw new Error("Ukuran data di dalam file backup melebihi batas yang diizinkan.");
     }
     const clampScore = (n) => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
     const clampInt = (n) => Math.max(0, Math.round(Number(n) || 0));
     return await db.transaction(async (tx) => {
-      const [prevSubjects, prevAssignments, existingMemberRows, existingActivityRows] = await Promise.all([
+      const [
+        prevSubjects,
+        prevAssignments,
+        existingMemberRows,
+        existingActivityRows,
+        existingKokuActivityRows
+      ] = await Promise.all([
         tx.select({ id: subjects.id, code: subjects.code }).from(subjects).where(eq(subjects.schoolId, ctx.schoolId)),
         tx.select({
           memberId: teachingAssignments.memberId,
@@ -3093,7 +3628,8 @@ async function restoreBackupSnapshot(ctx, payload) {
           classId: teachingAssignments.classId
         }).from(teachingAssignments).where(eq(teachingAssignments.schoolId, ctx.schoolId)),
         tx.select().from(schoolMembers).where(eq(schoolMembers.schoolId, ctx.schoolId)),
-        tx.select().from(extracurricularActivities).where(eq(extracurricularActivities.schoolId, ctx.schoolId))
+        tx.select().from(extracurricularActivities).where(eq(extracurricularActivities.schoolId, ctx.schoolId)),
+        tx.select().from(kokurikulerActivities).where(eq(kokurikulerActivities.schoolId, ctx.schoolId))
       ]);
       const prevSubjectCodeById = new Map(prevSubjects.map((s) => [s.id, s.code.toUpperCase()]));
       const preservedAssignments = prevAssignments.map((a) => ({
@@ -3126,6 +3662,7 @@ async function restoreBackupSnapshot(ctx, payload) {
           });
         }
       }
+      await tx.delete(kokurikulerEntries).where(eq(kokurikulerEntries.schoolId, ctx.schoolId));
       await tx.delete(extracurriculars).where(eq(extracurriculars.schoolId, ctx.schoolId));
       await tx.delete(grades).where(eq(grades.schoolId, ctx.schoolId));
       await tx.delete(teachingAssignments).where(eq(teachingAssignments.schoolId, ctx.schoolId));
@@ -3133,6 +3670,9 @@ async function restoreBackupSnapshot(ctx, payload) {
       await tx.delete(learningCompetencies).where(eq(learningCompetencies.schoolId, ctx.schoolId));
       await tx.delete(students).where(eq(students.schoolId, ctx.schoolId));
       await tx.delete(subjects).where(eq(subjects.schoolId, ctx.schoolId));
+      if (hasKokurikulerActivities) {
+        await tx.delete(kokurikulerActivities).where(eq(kokurikulerActivities.schoolId, ctx.schoolId));
+      }
       if (hasActivities) {
         await tx.delete(extracurricularActivities).where(eq(extracurricularActivities.schoolId, ctx.schoolId));
       }
@@ -3553,6 +4093,61 @@ async function restoreBackupSnapshot(ctx, payload) {
       if (extraInserts.length > 0) {
         await tx.insert(extracurriculars).values(extraInserts);
       }
+      const kokuIdMap = /* @__PURE__ */ new Map();
+      const kokuByName = /* @__PURE__ */ new Map();
+      if (!hasKokurikulerActivities) {
+        existingKokuActivityRows.forEach(
+          (a) => kokuByName.set(a.name.trim().toLowerCase(), { id: a.id, activityForm: a.activityForm })
+        );
+      }
+      for (const act of rawKokurikulerActivities) {
+        if (!act || !act.name || !String(act.name).trim()) continue;
+        const cleanName = String(act.name).trim();
+        const key = cleanName.toLowerCase();
+        const existing = kokuByName.get(key);
+        if (existing) {
+          kokuIdMap.set(Number(act.id), existing.id);
+        } else {
+          const coachId = resolveMemberId(act.coachMemberId, act.coachMemberEmail);
+          const cleanForm = String(act.activityForm ?? "").trim() || DEFAULT_KOKURIKULER_ACTIVITIES[0].activityForm;
+          const [insertedKoku] = await tx.insert(kokurikulerActivities).values({
+            schoolId: ctx.schoolId,
+            activityForm: cleanForm,
+            name: cleanName,
+            coachMemberId: coachId,
+            description: String(act.description ?? "").trim(),
+            sortOrder: Math.max(1, clampInt(act.sortOrder ?? 1))
+          }).onConflictDoNothing().returning({
+            id: kokurikulerActivities.id,
+            activityForm: kokurikulerActivities.activityForm
+          });
+          if (insertedKoku) {
+            kokuIdMap.set(Number(act.id), insertedKoku.id);
+            kokuByName.set(key, insertedKoku);
+          }
+        }
+      }
+      const kokuInserts = [];
+      for (const entry of rawKokurikulerEntries) {
+        const newStudentId = studentIdMap.get(Number(entry.studentId));
+        if (!newStudentId || !entry.activityName || !String(entry.activityName).trim()) continue;
+        const cleanName = String(entry.activityName).trim();
+        const byName = kokuByName.get(cleanName.toLowerCase());
+        const resolvedId = (entry.activityId ? kokuIdMap.get(Number(entry.activityId)) : void 0) ?? byName?.id ?? null;
+        kokuInserts.push({
+          schoolId: ctx.schoolId,
+          studentId: newStudentId,
+          activityId: resolvedId,
+          activityForm: String(entry.activityForm ?? "").trim() || byName?.activityForm || DEFAULT_KOKURIKULER_ACTIVITIES[0].activityForm,
+          activityName: cleanName,
+          predicate: String(entry.predicate ?? "Baik").trim(),
+          description: String(entry.description ?? "-").trim(),
+          updatedAt: /* @__PURE__ */ new Date()
+        });
+      }
+      if (kokuInserts.length > 0) {
+        await tx.insert(kokurikulerEntries).values(kokuInserts);
+      }
       if (hasAlumni && rawAlumni.length > 0) {
         const alumniInserts = [];
         for (const a of rawAlumni) {
@@ -3740,6 +4335,7 @@ async function startNewAcademicSemester(ctx, data) {
       if (data.clearGradesAndAttendance) {
         await tx.delete(grades).where(eq(grades.schoolId, ctx.schoolId));
         await tx.delete(extracurriculars).where(eq(extracurriculars.schoolId, ctx.schoolId));
+        await tx.delete(kokurikulerEntries).where(eq(kokurikulerEntries.schoolId, ctx.schoolId));
         await tx.update(students).set({
           sickDays: 0,
           permitDays: 0,
@@ -3775,6 +4371,9 @@ async function clearSchoolWorkspaceData(ctx, options) {
   }
   const clearGradesAndAttendance = Boolean(options.clearGradesAndAttendance);
   const clearStudentExtracurriculars = Boolean(options.clearStudentExtracurriculars);
+  const clearStudentKokurikuler = Boolean(
+    options.clearStudentKokurikuler ?? options.clearStudentExtracurriculars
+  );
   const clearCpTp = Boolean(options.clearCpTp);
   const clearStudents = Boolean(options.clearStudents ?? options.clearStudentsAndGrades);
   const clearClassesAndMajors = Boolean(
@@ -3786,7 +4385,7 @@ async function clearSchoolWorkspaceData(ctx, options) {
     options.clearActivities ?? options.clearClassesAndStructure
   );
   const clearNonAdminTeachers = Boolean(options.clearNonAdminTeachers);
-  if (!clearGradesAndAttendance && !clearStudentExtracurriculars && !clearCpTp && !clearStudents && !clearClassesAndMajors && !clearSubjects && !clearTeachingAssignments && !clearActivities && !clearNonAdminTeachers) {
+  if (!clearGradesAndAttendance && !clearStudentExtracurriculars && !clearStudentKokurikuler && !clearCpTp && !clearStudents && !clearClassesAndMajors && !clearSubjects && !clearTeachingAssignments && !clearActivities && !clearNonAdminTeachers) {
     throw new Error("Pilih minimal satu kelompok data yang ingin dikosongkan.");
   }
   try {
@@ -3826,6 +4425,9 @@ async function clearSchoolWorkspaceData(ctx, options) {
         const exRows = await tx.delete(extracurriculars).where(eq(extracurriculars.schoolId, ctx.schoolId)).returning({ id: extracurriculars.id });
         deletedExtras += exRows.length;
       }
+      if (clearStudentKokurikuler || clearStudents) {
+        await tx.delete(kokurikulerEntries).where(eq(kokurikulerEntries.schoolId, ctx.schoolId));
+      }
       if (clearStudents) {
         const stRows = await tx.delete(students).where(eq(students.schoolId, ctx.schoolId)).returning({ id: students.id });
         deletedStudents = stRows.length;
@@ -3838,6 +4440,7 @@ async function clearSchoolWorkspaceData(ctx, options) {
         }
         if (!clearActivities) {
           await tx.update(extracurricularActivities).set({ coachMemberId: null }).where(eq(extracurricularActivities.schoolId, ctx.schoolId));
+          await tx.update(kokurikulerActivities).set({ coachMemberId: null }).where(eq(kokurikulerActivities.schoolId, ctx.schoolId));
         }
       }
       if (clearCpTp || clearSubjects) {
@@ -3877,6 +4480,7 @@ async function clearSchoolWorkspaceData(ctx, options) {
       if (clearActivities) {
         const actRows = await tx.delete(extracurricularActivities).where(eq(extracurricularActivities.schoolId, ctx.schoolId)).returning({ id: extracurricularActivities.id });
         deletedActivities = actRows.length;
+        await tx.delete(kokurikulerActivities).where(eq(kokurikulerActivities.schoolId, ctx.schoolId));
       }
       if (clearNonAdminTeachers) {
         if (!clearTeachingAssignments && !clearSubjects && !clearClassesAndMajors) {
@@ -4103,7 +4707,13 @@ async function promoteSchoolStudents(ctx, payload) {
             inArray(extracurriculars.studentId, promotedStudentIds)
           )
         ).returning({ id: extracurriculars.id });
-        resetEntriesCount = deletedGrades.length + deletedExtras.length;
+        const deletedKoku = await tx.delete(kokurikulerEntries).where(
+          and(
+            eq(kokurikulerEntries.schoolId, ctx.schoolId),
+            inArray(kokurikulerEntries.studentId, promotedStudentIds)
+          )
+        ).returning({ id: kokurikulerEntries.id });
+        resetEntriesCount = deletedGrades.length + deletedExtras.length + deletedKoku.length;
       }
       return {
         archiveId,
@@ -4304,7 +4914,7 @@ var requireAuth = async (req, res, next) => {
 };
 
 // src/db/bootstrap.ts
-var SCHEMA_BOOTSTRAP_VERSION = "2026-12-11-member-avatar-v1";
+var SCHEMA_BOOTSTRAP_VERSION = "2026-12-16-kokurikuler-v1";
 var SCHEMA_BOOTSTRAP_SQL = `
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
@@ -4540,6 +5150,31 @@ CREATE TABLE IF NOT EXISTS alumni (
   phone TEXT NOT NULL DEFAULT '',
   notes TEXT NOT NULL DEFAULT '',
   graduated_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS kokurikuler_activities (
+  id SERIAL PRIMARY KEY,
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  activity_form TEXT NOT NULL DEFAULT 'Pembelajaran Kolaboratif Lintas Disiplin Ilmu',
+  name TEXT NOT NULL,
+  coach_member_id INTEGER REFERENCES school_members(id) ON DELETE SET NULL,
+  description TEXT NOT NULL DEFAULT '',
+  sort_order INTEGER NOT NULL DEFAULT 1,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS kokurikuler_activities_school_name_idx
+  ON kokurikuler_activities (school_id, name);
+
+CREATE TABLE IF NOT EXISTS kokurikuler_entries (
+  id SERIAL PRIMARY KEY,
+  school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  activity_id INTEGER REFERENCES kokurikuler_activities(id) ON DELETE SET NULL,
+  activity_form TEXT NOT NULL DEFAULT '',
+  activity_name TEXT NOT NULL,
+  predicate TEXT NOT NULL DEFAULT 'Baik',
+  description TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMP DEFAULT NOW()
 );
 `;
 async function ensureDatabaseSchema() {
@@ -5213,6 +5848,120 @@ app.put("/api/eskul-activities/:id/entries", requireAuth, async (req, res) => {
     res.status(status).json({ error: msg });
   }
 });
+app.put("/api/students/:id/kokurikuler", requireAuth, async (req, res) => {
+  try {
+    const studentId = Number(req.params.id);
+    if (!Number.isInteger(studentId) || studentId <= 0) {
+      return res.status(400).json({ error: "ID siswa tidak valid." });
+    }
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    const saved = await replaceStudentKokurikulerEntries(req.ctx, studentId, items);
+    res.json(saved);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : "Gagal menyimpan data kokurikuler.";
+    const status = msg.includes("Wali Kelas") ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+app.post("/api/kokurikuler-activities/seed-defaults", requireAuth, async (req, res) => {
+  try {
+    const seeded = await seedDefaultKokurikulerActivities(req.ctx);
+    res.status(201).json(seeded);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : "Gagal membuat 3 bentuk kegiatan kokurikuler awal.";
+    const status = msg.includes("Hanya Admin") ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+app.post("/api/kokurikuler-activities", requireAuth, async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    if (!body.name || typeof body.name !== "string" || !body.name.trim()) {
+      return res.status(400).json({ error: "Nama kegiatan kokurikuler wajib diisi." });
+    }
+    const created = await createKokurikulerActivity(req.ctx, {
+      activityForm: String(body.activityForm ?? ""),
+      name: String(body.name),
+      coachMemberId: body.coachMemberId ? Number(body.coachMemberId) : null,
+      description: String(body.description ?? ""),
+      sortOrder: Number(body.sortOrder ?? 10)
+    });
+    res.status(201).json(created);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : "Gagal menambah kegiatan kokurikuler.";
+    const status = msg.includes("Hanya Admin") ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+app.put("/api/kokurikuler-activities/:id", requireAuth, async (req, res) => {
+  try {
+    const activityId = Number(req.params.id);
+    if (!Number.isInteger(activityId) || activityId <= 0) {
+      return res.status(400).json({ error: "ID kegiatan kokurikuler tidak valid." });
+    }
+    const body = req.body ?? {};
+    const updated = await updateKokurikulerActivity(req.ctx, activityId, {
+      activityForm: body.activityForm !== void 0 ? String(body.activityForm) : void 0,
+      name: body.name !== void 0 ? String(body.name) : void 0,
+      coachMemberId: body.coachMemberId !== void 0 ? body.coachMemberId === null ? null : Number(body.coachMemberId) : void 0,
+      description: body.description !== void 0 ? String(body.description) : void 0,
+      sortOrder: body.sortOrder !== void 0 ? Number(body.sortOrder) : void 0
+    });
+    if (!updated) {
+      return res.status(404).json({ error: "Kegiatan kokurikuler tidak ditemukan." });
+    }
+    res.json(updated);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : "Gagal memperbarui kegiatan kokurikuler.";
+    const status = msg.includes("Hanya Admin") ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+app.delete("/api/kokurikuler-activities/:id", requireAuth, async (req, res) => {
+  try {
+    const activityId = Number(req.params.id);
+    if (!Number.isInteger(activityId) || activityId <= 0) {
+      return res.status(400).json({ error: "ID kegiatan kokurikuler tidak valid." });
+    }
+    const ok = await deleteKokurikulerActivity(req.ctx, activityId);
+    if (!ok) {
+      return res.status(404).json({ error: "Kegiatan kokurikuler tidak ditemukan." });
+    }
+    res.json({ deleted: true });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : "Gagal menghapus kegiatan kokurikuler.";
+    const status = msg.includes("Hanya Admin") ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+app.put("/api/kokurikuler-activities/:id/entries", requireAuth, async (req, res) => {
+  try {
+    const activityId = Number(req.params.id);
+    if (!Number.isInteger(activityId) || activityId <= 0) {
+      return res.status(400).json({ error: "ID kegiatan kokurikuler tidak valid." });
+    }
+    const participants = Array.isArray(req.body?.participants) ? req.body.participants : [];
+    if (participants.length > 500) {
+      return res.status(400).json({ error: "Jumlah peserta terlalu banyak dalam satu kali simpan." });
+    }
+    const rawClassId = req.body?.scopedClassId;
+    const scopedClassId = rawClassId !== void 0 && rawClassId !== null && Number(rawClassId) > 0 ? Number(rawClassId) : null;
+    const activityName = typeof req.body?.activityName === "string" ? req.body.activityName.trim() : void 0;
+    const replaceOtherForms = Boolean(req.body?.replaceOtherForms);
+    const saved = await saveKokurikulerActivityEntries(
+      req.ctx,
+      activityId,
+      participants,
+      scopedClassId,
+      { activityName, replaceOtherForms }
+    );
+    res.json(saved);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : "Gagal menyimpan penilaian kokurikuler.";
+    const status = msg.includes("Koordinator") || msg.includes("Wali Kelas") ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
 app.post("/api/subjects", requireAuth, async (req, res) => {
   try {
     const body = req.body ?? {};
@@ -5556,6 +6305,7 @@ app.post("/api/workspace/clear", requireAuth, async (req, res) => {
       archiveLabel: typeof body.archiveLabel === "string" ? body.archiveLabel : void 0,
       clearGradesAndAttendance: Boolean(body.clearGradesAndAttendance),
       clearStudentExtracurriculars: Boolean(body.clearStudentExtracurriculars),
+      clearStudentKokurikuler: body.clearStudentKokurikuler !== void 0 ? Boolean(body.clearStudentKokurikuler) : Boolean(body.clearStudentExtracurriculars),
       clearCpTp: Boolean(body.clearCpTp),
       clearStudents: body.clearStudents !== void 0 ? Boolean(body.clearStudents) : Boolean(body.clearStudentsAndGrades),
       clearClassesAndMajors: body.clearClassesAndMajors !== void 0 ? Boolean(body.clearClassesAndMajors) : Boolean(body.clearClassesAndStructure),

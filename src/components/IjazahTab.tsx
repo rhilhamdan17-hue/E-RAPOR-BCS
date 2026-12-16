@@ -160,8 +160,8 @@ function validateBackupShape(raw: unknown): BackupFileShape {
 function formatScore(value: number | null, precision: ScorePrecision): string {
   if (value === null || Number.isNaN(value)) return '-';
   if (precision === 'round') return String(Math.round(value));
-  if (precision === '1') return value.toFixed(1);
-  return value.toFixed(2);
+  if (precision === '1') return value.toFixed(1).replace('.', ',');
+  return value.toFixed(2).replace('.', ',');
 }
 
 function roundForCalculation(value: number, precision: ScorePrecision): number {
@@ -746,7 +746,10 @@ export const IjazahTab: React.FC<IjazahTabProps> = ({
             subj.code,
             subj.name,
             subj.category,
-            ...sources.map((src) => entry.perSemester[src.uid] ?? ''),
+            ...sources.map((src) => {
+              const v = entry.perSemester[src.uid];
+              return v === undefined || v === null ? '' : formatScore(v, precision);
+            }),
             entry.count,
             formatScore(entry.avg, precision),
           ]
@@ -1337,7 +1340,7 @@ export const IjazahTab: React.FC<IjazahTabProps> = ({
                                     val === null ? 'text-slate-300' : 'text-slate-800'
                                   }`}
                                 >
-                                  {val ?? '-'}
+                                  {val === null ? '-' : formatScore(val, precision)}
                                 </td>
                               );
                             })}
@@ -1416,7 +1419,7 @@ export const IjazahTab: React.FC<IjazahTabProps> = ({
                                 val === null ? 'text-slate-300' : 'text-slate-800'
                               }`}
                             >
-                              {val ?? '-'}
+                              {val === null ? '-' : formatScore(val, precision)}
                             </td>
                           );
                         })}

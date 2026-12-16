@@ -3,12 +3,16 @@ import autoTable from 'jspdf-autotable';
 import {
   Extracurricular,
   Grade,
+  KokurikulerActivity,
+  KokurikulerEntry,
   SchoolClass,
   SchoolMember,
   SchoolSettings,
   Student,
   Subject,
+  buildPrintedKokurikulerRows,
   formatIndonesianBirthDate,
+  formatIndonesianScore,
   normalizeSafeImageUrl,
   normalizeSubjectCategory,
   sortSubjectCategories,
@@ -124,8 +128,18 @@ export async function exportRaporToPdf(params: {
   subjects: Subject[];
   grades: Grade[];
   extracurriculars: Extracurricular[];
+  kokurikulerActivities?: KokurikulerActivity[];
+  kokurikulerEntries?: KokurikulerEntry[];
 }): Promise<string> {
-  const { schoolSettings, student, subjects, grades, extracurriculars } = params;
+  const {
+    schoolSettings,
+    student,
+    subjects,
+    grades,
+    extracurriculars,
+    kokurikulerActivities = [],
+    kokurikulerEntries = [],
+  } = params;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
   const [logoImg, homeroomSigImg, principalSigImg] = await Promise.all([
@@ -270,7 +284,7 @@ export async function exportRaporToPdf(params: {
       academicBody.push([
         String(idx),
         `${subj.name}\nKKTP: ${subj.kktp}`,
-        g ? String(g.finalScore) : '-',
+        g ? formatIndonesianScore(g.finalScore) : '-',
         g ? g.predicate : '-',
         descText,
       ]);
@@ -279,7 +293,8 @@ export async function exportRaporToPdf(params: {
 
   const filledGrades = subjects.map((s) => gradeMap.get(s.id)).filter((g): g is Grade => Boolean(g));
   const totalScore = filledGrades.reduce((sum, g) => sum + g.finalScore, 0);
-  const avgScore = filledGrades.length > 0 ? (totalScore / filledGrades.length).toFixed(1) : '0.0';
+  const avgScore =
+    filledGrades.length > 0 ? formatIndonesianScore(totalScore / filledGrades.length) : '0,00';
 
   academicBody.push([
     {
@@ -288,7 +303,7 @@ export async function exportRaporToPdf(params: {
       styles: { halign: 'right', fontStyle: 'bold', fillColor: [248, 250, 252] },
     },
     {
-      content: String(totalScore),
+      content: formatIndonesianScore(totalScore),
       styles: { halign: 'center', fontStyle: 'bold', fillColor: [248, 250, 252] },
     },
     {
@@ -330,7 +345,72 @@ export async function exportRaporToPdf(params: {
 
   y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 6;
 
-  // B. Ekstrakurikuler
+  // B. Kokurikuler (3 Bentuk Kegiatan)
+  if (y > 240) {
+    doc.addPage();
+    y = 15;
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(15, 23, 42);
+  doc.text('B. Kokurikuler', marginX, y);
+  y += 2.5;
+
+  const printedKokurikulerRows = buildPrintedKokurikulerRows(
+    kokurikulerEntries.filter((k) => k.studentId === student.id),
+    kokurikulerActivities
+  );
+  const kokurikulerBody =
+    printedKokurikulerRows.length > 0
+      ? printedKokurikulerRows.map((row, i) => [
+          String(i + 1),
+          row.activityForm,
+          row.activityName,
+          row.predicate,
+          row.description,
+        ])
+      : [
+          [
+            {
+              content: 'Belum ada kegiatan kokurikuler yang dipilih pada semester ini.',
+              colSpan: 5,
+              styles: { halign: 'center', textColor: [100, 116, 139] },
+            },
+          ],
+        ];
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: marginX, right: marginX },
+    head: [['No', 'Bentuk Kegiatan', 'Kegiatan / Tema', 'Predikat', 'Keterangan']],
+    body: kokurikulerBody as never,
+    theme: 'grid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 8.1,
+      cellPadding: 2,
+      lineColor: [30, 41, 59],
+      lineWidth: 0.25,
+      textColor: [15, 23, 42],
+      valign: 'top',
+    },
+    headStyles: {
+      fillColor: [241, 245, 249],
+      textColor: [15, 23, 42],
+      fontStyle: 'bold',
+    },
+    columnStyles: {
+      0: { cellWidth: 9, halign: 'center' },
+      1: { cellWidth: 46 },
+      2: { cellWidth: 36 },
+      3: { cellWidth: 22, halign: 'center', fontStyle: 'bold' },
+      4: { cellWidth: 'auto' },
+    },
+  });
+
+  y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 6;
+
+  // C. Ekstrakurikuler
   if (y > 245) {
     doc.addPage();
     y = 15;
@@ -338,7 +418,7 @@ export async function exportRaporToPdf(params: {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(15, 23, 42);
-  doc.text('B. Kegiatan Ekstrakurikuler', marginX, y);
+  doc.text('C. Kegiatan Ekstrakurikuler', marginX, y);
   y += 2.5;
 
   const studentExtras = extracurriculars.filter((e) => e.studentId === student.id);
@@ -384,7 +464,7 @@ export async function exportRaporToPdf(params: {
 
   y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 6;
 
-  // C. Ketidakhadiran & D. Catatan Wali Kelas
+  // D. Ketidakhadiran & E. Catatan Wali Kelas
   if (y > 220) {
     doc.addPage();
     y = 15;
@@ -392,8 +472,8 @@ export async function exportRaporToPdf(params: {
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
-  doc.text('C. Ketidakhadiran', marginX, y);
-  doc.text('D. Catatan Wali Kelas', marginX + 76, y);
+  doc.text('D. Ketidakhadiran', marginX, y);
+  doc.text('E. Catatan Wali Kelas', marginX + 76, y);
   y += 2.5;
 
   autoTable(doc, {
@@ -443,14 +523,14 @@ export async function exportRaporToPdf(params: {
 
   y = Math.max(attFinalY, y + noteBoxH) + 6;
 
-  // E. Tanggapan Orang Tua / Wali
+  // F. Tanggapan Orang Tua / Wali
   if (y > 220) {
     doc.addPage();
     y = 15;
   }
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
-  doc.text('E. Tanggapan Orang Tua / Wali', marginX, y);
+  doc.text('F. Tanggapan Orang Tua / Wali', marginX, y);
   y += 2.5;
   doc.setDrawColor(30, 41, 59);
   doc.setLineWidth(0.25);

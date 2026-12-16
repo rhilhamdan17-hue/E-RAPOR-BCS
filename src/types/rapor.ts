@@ -79,6 +79,7 @@ export interface CurrentMember {
   homeroomClassIds: number[];
   assignments: Array<{ subjectId: number; classId: number }>;
   coachedActivityIds: number[];
+  coachedKokurikulerIds?: number[];
 }
 
 export interface Student {
@@ -178,6 +179,35 @@ export interface Extracurricular {
   description: string;
 }
 
+export const KOKURIKULER_FORMS = [
+  'Pembelajaran Kolaboratif Lintas Disiplin Ilmu',
+  'Gerakan 7 Kebiasaan Anak Indonesia Hebat (7KAIH)',
+  'Cara Lainnya (Proyek / Budaya Sekolah)',
+] as const;
+
+export type KokurikulerFormType = (typeof KOKURIKULER_FORMS)[number] | string;
+
+export interface KokurikulerActivity {
+  id: number;
+  schoolId: number;
+  activityForm: string;
+  name: string;
+  coachMemberId: number | null;
+  description: string;
+  sortOrder: number;
+}
+
+export interface KokurikulerEntry {
+  id?: number;
+  schoolId?: number | null;
+  studentId: number;
+  activityId?: number | null;
+  activityForm: string;
+  activityName: string;
+  predicate: string;
+  description: string;
+}
+
 export interface SemesterBackupSummary {
   id: number;
   schoolId: number;
@@ -233,6 +263,8 @@ export interface WorkspaceData {
   grades: Grade[];
   extracurricularActivities: ExtracurricularActivity[];
   extracurriculars: Extracurricular[];
+  kokurikulerActivities?: KokurikulerActivity[];
+  kokurikulerEntries?: KokurikulerEntry[];
   semesterBackups?: SemesterBackupSummary[];
 }
 
@@ -268,6 +300,64 @@ export interface PublicReportData {
   subjects: Subject[];
   grades: Grade[];
   extracurriculars: Extracurricular[];
+  kokurikulerActivities?: KokurikulerActivity[];
+  kokurikulerEntries?: KokurikulerEntry[];
+}
+
+export interface PrintedKokurikulerRow {
+  activityForm: string;
+  activityName: string;
+  predicate: string;
+  description: string;
+  isFilled: boolean;
+}
+
+export function normalizeKokurikulerForm(raw?: string | null): string {
+  const val = (raw ?? '').trim();
+  if (!val) return KOKURIKULER_FORMS[0];
+  const lower = val.toLowerCase();
+  if (lower.includes('lintas') || lower.includes('kolaboratif') || lower.includes('disiplin')) {
+    return KOKURIKULER_FORMS[0];
+  }
+  if (lower.includes('7') || lower.includes('kebiasaan') || lower.includes('7kaih') || lower.includes('hebat')) {
+    return KOKURIKULER_FORMS[1];
+  }
+  if (lower.includes('cara lain') || lower.includes('budaya') || lower.includes('proyek') || lower.includes('projek')) {
+    return KOKURIKULER_FORMS[2];
+  }
+  return val;
+}
+
+export function buildPrintedKokurikulerRows(
+  studentEntries: KokurikulerEntry[],
+  _allActivities: KokurikulerActivity[] = []
+): PrintedKokurikulerRow[] {
+  if (!studentEntries || studentEntries.length === 0) {
+    return [];
+  }
+
+  const ordered = [...studentEntries].sort((a, b) => {
+    const idxA = KOKURIKULER_FORMS.indexOf(
+      normalizeKokurikulerForm(a.activityForm) as (typeof KOKURIKULER_FORMS)[number]
+    );
+    const idxB = KOKURIKULER_FORMS.indexOf(
+      normalizeKokurikulerForm(b.activityForm) as (typeof KOKURIKULER_FORMS)[number]
+    );
+    const rankA = idxA === -1 ? 99 : idxA;
+    const rankB = idxB === -1 ? 99 : idxB;
+    return rankA - rankB;
+  });
+
+  const primary = ordered[0];
+  return [
+    {
+      activityForm: primary.activityForm || normalizeKokurikulerForm(primary.activityForm),
+      activityName: primary.activityName || '-',
+      predicate: primary.predicate || '-',
+      description: primary.description || '-',
+      isFilled: true,
+    },
+  ];
 }
 
 export function computePredicate(score: number, _kktp = 75): 'A' | 'B' | 'C' | 'D' {
@@ -619,6 +709,14 @@ export function normalizeSafeImageUrl(rawUrl?: string | null): string | null {
   } catch {
     return null;
   }
+}
+
+export function formatIndonesianScore(
+  value: number | null | undefined,
+  decimals = 2
+): string {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return '-';
+  return Number(value).toFixed(decimals).replace('.', ',');
 }
 
 export function formatIndonesianBirthDate(dateStr: string): string {

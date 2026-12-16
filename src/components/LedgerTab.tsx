@@ -1,6 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Edit3, Search } from 'lucide-react';
-import { CurrentMember, Grade, SchoolClass, SchoolSettings, Student, Subject } from '../types/rapor';
+import {
+  CurrentMember,
+  Grade,
+  SchoolClass,
+  SchoolSettings,
+  Student,
+  Subject,
+  formatIndonesianScore,
+} from '../types/rapor';
 import { useActionFeedback } from '../context/ActionFeedbackContext';
 
 interface LedgerTabProps {
@@ -124,9 +132,12 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
           row.student.nis,
           row.student.nisn,
           row.student.fullName,
-          ...subjects.map((s) => row.scoresBySubj[s.id] ?? ''),
-          row.sum,
-          row.avg.toFixed(1),
+          ...subjects.map((s) => {
+            const val = row.scoresBySubj[s.id];
+            return val !== null && val !== undefined ? formatIndonesianScore(val) : '';
+          }),
+          formatIndonesianScore(row.sum),
+          formatIndonesianScore(row.avg),
           row.student.sickDays,
           row.student.permitDays,
           row.student.absentDays,
@@ -330,19 +341,21 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
                               title={`Perbaiki nilai ${subj.name} — ${row.student.fullName}`}
                               className="w-full hover:text-blue-800 hover:underline font-mono"
                             >
-                              {val ?? '-'}
+                              {val !== null ? formatIndonesianScore(val) : '-'}
                             </button>
+                          ) : val !== null ? (
+                            formatIndonesianScore(val)
                           ) : (
-                            val ?? '-'
+                            '-'
                           )}
                         </td>
                       );
                     })}
                     <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums bg-slate-50/70 text-slate-900">
-                      {row.sum}
+                      {formatIndonesianScore(row.sum)}
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums bg-slate-50/70 text-blue-900">
-                      {row.avg.toFixed(1)}
+                      {formatIndonesianScore(row.avg)}
                     </td>
                     <td className="px-3 py-2.5 text-center font-mono tabular-nums text-slate-600">
                       {row.student.sickDays}/{row.student.permitDays}/{row.student.absentDays}

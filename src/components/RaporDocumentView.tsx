@@ -2,10 +2,14 @@ import React, { useEffect, useState } from 'react';
 import {
   Extracurricular,
   Grade,
+  KokurikulerActivity,
+  KokurikulerEntry,
   SchoolSettings,
   Student,
   Subject,
+  buildPrintedKokurikulerRows,
   formatIndonesianBirthDate,
+  formatIndonesianScore,
   normalizeSafeImageUrl,
   normalizeSubjectCategory,
   sortSubjectCategories,
@@ -18,6 +22,8 @@ interface RaporDocumentViewProps {
   subjects: Subject[];
   grades: Grade[];
   extracurriculars: Extracurricular[];
+  kokurikulerActivities?: KokurikulerActivity[];
+  kokurikulerEntries?: KokurikulerEntry[];
 }
 
 export const RaporDocumentView: React.FC<RaporDocumentViewProps> = ({
@@ -26,6 +32,8 @@ export const RaporDocumentView: React.FC<RaporDocumentViewProps> = ({
   subjects,
   grades,
   extracurriculars,
+  kokurikulerActivities = [],
+  kokurikulerEntries = [],
 }) => {
   const logoUrl = normalizeSafeImageUrl(schoolSettings.schoolLogoUrl);
   const homeroomSigUrl = normalizeSafeImageUrl(schoolSettings.homeroomSignatureUrl);
@@ -45,6 +53,10 @@ export const RaporDocumentView: React.FC<RaporDocumentViewProps> = ({
     .forEach((g) => gradeMap.set(g.subjectId, g));
 
   const studentExtras = extracurriculars.filter((e) => e.studentId === student.id);
+  const printedKokurikulerRows = buildPrintedKokurikulerRows(
+    kokurikulerEntries.filter((k) => k.studentId === student.id),
+    kokurikulerActivities
+  );
 
   const subjectsByCategory = new Map<string, Subject[]>();
   for (const subj of subjects) {
@@ -66,7 +78,9 @@ export const RaporDocumentView: React.FC<RaporDocumentViewProps> = ({
     .filter((g): g is Grade => Boolean(g));
   const totalScore = filledGrades.reduce((acc, g) => acc + g.finalScore, 0);
   const averageScore =
-    filledGrades.length > 0 ? (totalScore / filledGrades.length).toFixed(1) : '0.0';
+    filledGrades.length > 0
+      ? formatIndonesianScore(totalScore / filledGrades.length)
+      : '0,00';
 
   return (
     <div className="print-only-container mx-auto max-w-[840px] bg-white text-slate-950 border border-slate-300 p-8 sm:p-10 text-[13px] leading-relaxed">
@@ -206,7 +220,7 @@ export const RaporDocumentView: React.FC<RaporDocumentViewProps> = ({
                         </div>
                       </td>
                       <td className="border border-slate-800 px-2.5 py-2 text-center font-mono font-semibold tabular-nums text-sm">
-                        {g ? g.finalScore : '-'}
+                        {g ? formatIndonesianScore(g.finalScore) : '-'}
                       </td>
                       <td className="border border-slate-800 px-2 py-2 text-center font-semibold">
                         {g ? g.predicate : '-'}
@@ -233,7 +247,7 @@ export const RaporDocumentView: React.FC<RaporDocumentViewProps> = ({
                 Jumlah / Rata-Rata Nilai
               </td>
               <td className="border border-slate-800 px-2.5 py-2 text-center font-mono tabular-nums">
-                {totalScore}
+                {formatIndonesianScore(totalScore)}
               </td>
               <td colSpan={2} className="border border-slate-800 px-3 py-2 font-mono tabular-nums">
                 Rata-rata: {averageScore}
@@ -243,9 +257,58 @@ export const RaporDocumentView: React.FC<RaporDocumentViewProps> = ({
         </table>
       </div>
 
-      {/* B. Ekstrakurikuler */}
+      {/* B. Kokurikuler */}
       <div className="mb-6 avoid-break">
-        <h3 className="text-sm font-bold text-slate-950 mb-2">B. Kegiatan Ekstrakurikuler</h3>
+        <h3 className="text-sm font-bold text-slate-950 mb-2">B. Kokurikuler</h3>
+        <table className="w-full border-collapse border border-slate-800 text-[12px]">
+          <thead>
+            <tr className="bg-slate-100 text-slate-900">
+              <th className="border border-slate-800 px-2.5 py-1.5 text-center w-10">No</th>
+              <th className="border border-slate-800 px-3 py-1.5 text-left w-[200px]">
+                Bentuk Kegiatan
+              </th>
+              <th className="border border-slate-800 px-3 py-1.5 text-left w-[170px]">
+                Kegiatan / Tema
+              </th>
+              <th className="border border-slate-800 px-3 py-1.5 text-center w-24">Predikat</th>
+              <th className="border border-slate-800 px-3 py-1.5 text-left">Keterangan</th>
+            </tr>
+          </thead>
+          <tbody>
+            {printedKokurikulerRows.length > 0 ? (
+              printedKokurikulerRows.map((row, idx) => (
+                <tr key={`${row.activityForm}-${idx}`} className="align-top">
+                  <td className="border border-slate-800 px-2.5 py-1.5 text-center tabular-nums">
+                    {idx + 1}
+                  </td>
+                  <td className="border border-slate-800 px-3 py-1.5 font-medium text-slate-900">
+                    {row.activityForm}
+                  </td>
+                  <td className="border border-slate-800 px-3 py-1.5 text-slate-800">
+                    {row.activityName}
+                  </td>
+                  <td className="border border-slate-800 px-3 py-1.5 text-center font-semibold">
+                    {row.predicate}
+                  </td>
+                  <td className="border border-slate-800 px-3 py-1.5 text-[11.5px] leading-snug text-slate-800">
+                    {row.description}
+                  </td>
+                </tr>
+              ))
+            ) : (
+              <tr>
+                <td colSpan={5} className="border border-slate-800 px-3 py-2 text-slate-500 text-center">
+                  Belum ada kegiatan kokurikuler yang dipilih pada semester ini.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* C. Ekstrakurikuler */}
+      <div className="mb-6 avoid-break">
+        <h3 className="text-sm font-bold text-slate-950 mb-2">C. Kegiatan Ekstrakurikuler</h3>
         <table className="w-full border-collapse border border-slate-800 text-[12px]">
           <thead>
             <tr className="bg-slate-100 text-slate-900">
@@ -284,10 +347,10 @@ export const RaporDocumentView: React.FC<RaporDocumentViewProps> = ({
         </table>
       </div>
 
-      {/* C. Ketidakhadiran & D. Catatan Wali Kelas */}
+      {/* D. Ketidakhadiran & E. Catatan Wali Kelas */}
       <div className="grid grid-cols-1 sm:grid-cols-12 gap-5 mb-6 avoid-break">
         <div className="sm:col-span-5">
-          <h3 className="text-sm font-bold text-slate-950 mb-2">C. Ketidakhadiran</h3>
+          <h3 className="text-sm font-bold text-slate-950 mb-2">D. Ketidakhadiran</h3>
           <table className="w-full border-collapse border border-slate-800 text-[12px]">
             <tbody>
               <tr>
@@ -313,7 +376,7 @@ export const RaporDocumentView: React.FC<RaporDocumentViewProps> = ({
         </div>
 
         <div className="sm:col-span-7">
-          <h3 className="text-sm font-bold text-slate-950 mb-2">D. Catatan Wali Kelas</h3>
+          <h3 className="text-sm font-bold text-slate-950 mb-2">E. Catatan Wali Kelas</h3>
           <div className="border border-slate-800 p-3 min-h-[84px] text-[12px] flex flex-col justify-between">
             <p className="text-slate-800">
               {student.homeroomNote ||
@@ -330,7 +393,7 @@ export const RaporDocumentView: React.FC<RaporDocumentViewProps> = ({
 
       {/* Tanggapan Orang Tua */}
       <div className="mb-8 avoid-break">
-        <h3 className="text-sm font-bold text-slate-950 mb-2">E. Tanggapan Orang Tua / Wali</h3>
+        <h3 className="text-sm font-bold text-slate-950 mb-2">F. Tanggapan Orang Tua / Wali</h3>
         <div className="border border-slate-800 h-14 p-2.5 text-[11px] text-slate-400">
           (Diisi oleh orang tua / wali peserta didik)
         </div>

@@ -1,9 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Eye, EyeOff, Printer } from 'lucide-react';
 import {
   CurrentMember,
   Extracurricular,
   Grade,
+  KokurikulerActivity,
+  KokurikulerEntry,
   SchoolClass,
   SchoolMember,
   SchoolSettings,
@@ -23,9 +25,16 @@ interface PrintReportTabProps {
   subjects: Subject[];
   grades: Grade[];
   extracurriculars: Extracurricular[];
+  kokurikulerActivities?: KokurikulerActivity[];
+  kokurikulerEntries?: KokurikulerEntry[];
   selectedStudentId: number;
   onSelectStudentId: (id: number) => void;
   onTogglePublish: (student: Student) => Promise<void>;
+}
+
+function getKokurikulerEntryKey(entry: KokurikulerEntry, index: number): string {
+  if (entry.id) return `id-${entry.id}`;
+  return `form-${entry.activityForm}-${entry.activityName}-${index}`;
 }
 
 export const PrintReportTab: React.FC<PrintReportTabProps> = ({
@@ -37,6 +46,8 @@ export const PrintReportTab: React.FC<PrintReportTabProps> = ({
   subjects,
   grades,
   extracurriculars,
+  kokurikulerActivities = [],
+  kokurikulerEntries = [],
   selectedStudentId,
   onSelectStudentId,
   onTogglePublish,
@@ -45,6 +56,7 @@ export const PrintReportTab: React.FC<PrintReportTabProps> = ({
   const [exporting, setExporting] = useState(false);
   const [togglingPublish, setTogglingPublish] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [selectedKokurikulerKey, setSelectedKokurikulerKey] = useState<string>('');
 
   const printableStudents = useMemo(() => {
     if (currentMember.isAdmin) return students;
@@ -60,6 +72,32 @@ export const PrintReportTab: React.FC<PrintReportTabProps> = ({
     printableStudents.find((s) => s.id === selectedStudentId) ??
     printableStudents[0] ??
     null;
+
+  const studentKokurikulerEntries = useMemo(() => {
+    if (!activeStudent) return [];
+    return kokurikulerEntries.filter((e) => e.studentId === activeStudent.id);
+  }, [kokurikulerEntries, activeStudent?.id]);
+
+  useEffect(() => {
+    if (studentKokurikulerEntries.length === 0) {
+      setSelectedKokurikulerKey('');
+      return;
+    }
+    const stillExists = studentKokurikulerEntries.some(
+      (e, idx) => getKokurikulerEntryKey(e, idx) === selectedKokurikulerKey
+    );
+    if (!stillExists) {
+      setSelectedKokurikulerKey(getKokurikulerEntryKey(studentKokurikulerEntries[0], 0));
+    }
+  }, [activeStudent?.id, studentKokurikulerEntries, selectedKokurikulerKey]);
+
+  const selectedKokurikulerEntries = useMemo(() => {
+    if (studentKokurikulerEntries.length === 0) return [];
+    const matched = studentKokurikulerEntries.find(
+      (e, idx) => getKokurikulerEntryKey(e, idx) === selectedKokurikulerKey
+    );
+    return [matched ?? studentKokurikulerEntries[0]];
+  }, [studentKokurikulerEntries, selectedKokurikulerKey]);
 
   if (!activeStudent) {
     return (
@@ -100,6 +138,8 @@ export const PrintReportTab: React.FC<PrintReportTabProps> = ({
             subjects,
             grades,
             extracurriculars,
+            kokurikulerActivities,
+            kokurikulerEntries: selectedKokurikulerEntries,
           })
       );
       setNotice(`File PDF "${fileName}" berhasil dibuat dan diunduh.`);
@@ -128,6 +168,8 @@ export const PrintReportTab: React.FC<PrintReportTabProps> = ({
               subjects,
               grades,
               extracurriculars,
+              kokurikulerActivities,
+              kokurikulerEntries: selectedKokurikulerEntries,
             })
           )
       );
@@ -174,6 +216,31 @@ export const PrintReportTab: React.FC<PrintReportTabProps> = ({
                 ))}
               </select>
             </div>
+            {studentKokurikulerEntries.length > 0 && (
+              <div>
+                <label
+                  htmlFor="print-kokurikuler-select"
+                  className="block text-xs font-semibold text-slate-600 mb-1"
+                >
+                  Kokurikuler Dicetak (1 Dipilih)
+                </label>
+                <select
+                  id="print-kokurikuler-select"
+                  value={selectedKokurikulerKey}
+                  onChange={(e) => setSelectedKokurikulerKey(e.target.value)}
+                  className="px-3.5 py-2 text-sm font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-800 max-w-[300px]"
+                >
+                  {studentKokurikulerEntries.map((entry, idx) => {
+                    const key = getKokurikulerEntryKey(entry, idx);
+                    return (
+                      <option key={key} value={key}>
+                        {entry.activityForm} — {entry.activityName} ({entry.predicate})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            )}
             <div className="pt-4 text-xs text-slate-600">
               {effectiveSettings.majorName && (
                 <>
@@ -254,6 +321,8 @@ export const PrintReportTab: React.FC<PrintReportTabProps> = ({
         subjects={subjects}
         grades={grades}
         extracurriculars={extracurriculars}
+        kokurikulerActivities={kokurikulerActivities}
+        kokurikulerEntries={selectedKokurikulerEntries}
       />
     </div>
   );
