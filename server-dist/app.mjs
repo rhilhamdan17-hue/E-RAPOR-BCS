@@ -5399,27 +5399,29 @@ app.get("/api/drive-image/:fileId", async (req, res) => {
     if (!/^[a-zA-Z0-9_-]{10,80}$/.test(fileId)) {
       return res.status(400).send("Invalid Drive file ID");
     }
-    const targetUrl = `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w1000`;
-    const upstream = await fetch(targetUrl, {
-      signal: AbortSignal.timeout(8e3),
-      headers: {
-        "User-Agent": "Mozilla/5.0"
+    const candidateUrls = [
+      `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w1000`,
+      `https://drive.google.com/uc?export=view&id=${encodeURIComponent(fileId)}`
+    ];
+    for (const targetUrl of candidateUrls) {
+      const upstream = await fetch(targetUrl, {
+        signal: AbortSignal.timeout(8e3),
+        headers: {
+          "User-Agent": "Mozilla/5.0"
+        }
+      });
+      if (!upstream.ok) continue;
+      const contentType = upstream.headers.get("content-type") || "";
+      if (!contentType.toLowerCase().startsWith("image/")) continue;
+      const arrayBuf = await upstream.arrayBuffer();
+      if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > 5 * 1024 * 1024) {
+        return res.status(413).send("Image too large or empty");
       }
-    });
-    if (!upstream.ok) {
-      return res.status(404).send("Image not accessible");
+      res.setHeader("Content-Type", contentType);
+      res.setHeader("Cache-Control", "public, max-age=300");
+      return res.send(Buffer.from(arrayBuf));
     }
-    const contentType = upstream.headers.get("content-type") || "";
-    if (!contentType.toLowerCase().startsWith("image/")) {
-      return res.status(415).send("Not an image");
-    }
-    const arrayBuf = await upstream.arrayBuffer();
-    if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > 5 * 1024 * 1024) {
-      return res.status(413).send("Image too large or empty");
-    }
-    res.setHeader("Content-Type", contentType);
-    res.setHeader("Cache-Control", "public, max-age=300");
-    res.send(Buffer.from(arrayBuf));
+    return res.status(404).send("Image not accessible");
   } catch {
     res.status(502).send("Failed to load Drive image");
   }

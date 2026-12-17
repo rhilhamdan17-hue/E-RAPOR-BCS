@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { normalizeSafeImageUrl } from '../types/rapor';
 import { useActionFeedback } from '../context/ActionFeedbackContext';
+import { uploadProfilePhotoToGoogleDrive } from '../lib/googleDriveUpload';
 
 export function getInitials(name: string, email: string): string {
   const source = (name || email || 'U').trim();
@@ -86,50 +87,6 @@ export const UserAvatarBadge: React.FC<UserAvatarBadgeProps> = ({
   );
 };
 
-async function resizeImageFileToDataUrl(file: File): Promise<string> {
-  if (!file.type.startsWith('image/')) {
-    throw new Error('Pilih file gambar (JPG, PNG, WEBP, atau GIF).');
-  }
-  if (file.size > 10 * 1024 * 1024) {
-    throw new Error('Ukuran file gambar maksimal 10 MB.');
-  }
-
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Gagal membaca file gambar.'));
-      el.src = objectUrl;
-    });
-
-    const targetSize = 256;
-    const canvas = document.createElement('canvas');
-    canvas.width = targetSize;
-    canvas.height = targetSize;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Browser tidak mendukung pemrosesan gambar.');
-    }
-
-    const srcMin = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
-    const sx = Math.max(0, ((img.naturalWidth || img.width) - srcMin) / 2);
-    const sy = Math.max(0, ((img.naturalHeight || img.height) - srcMin) / 2);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, targetSize, targetSize);
-    ctx.drawImage(img, sx, sy, srcMin, srcMin, 0, 0, targetSize, targetSize);
-
-    let dataUrl = canvas.toDataURL('image/jpeg', 0.86);
-    if (dataUrl.length > 350_000) {
-      dataUrl = canvas.toDataURL('image/jpeg', 0.68);
-    }
-    return dataUrl;
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
-}
-
 interface AccountProfileModalProps {
   open: boolean;
   onClose: () => void;
@@ -153,13 +110,14 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   onSaveAvatar,
   onLogout,
 }) => {
-  const { notifyError } = useActionFeedback();
+  const { notifyError, runWithFeedback } = useActionFeedback();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [draftName, setDraftName] = useState(displayName);
   const [draftAvatarUrl, setDraftAvatarUrl] = useState(currentAvatarUrl);
   const [driveInput, setDriveInput] = useState('');
-  const [processingUpload, setProcessingUpload] = useState(false);
+  const [uploadingToDrive, setUploadingToDrive] = useState(false);
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [drivePreviewError, setDrivePreviewError] = useState(false);
 
@@ -170,13 +128,15 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     setDriveInput(
       currentAvatarUrl && !currentAvatarUrl.startsWith('data:image/') ? currentAvatarUrl : ''
     );
+    setUploadNotice(null);
     setDrivePreviewError(false);
   }, [open, displayName, currentAvatarUrl]);
 
   if (!open) return null;
 
   const isUsingDefaultGmail = !draftAvatarUrl.trim();
-  const isUploadedPhoto = draftAvatarUrl.trim().startsWith('data:image/');
+  const isDriveSource =
+    Boolean(draftAvatarUrl.trim()) && !draftAvatarUrl.trim().startsWith('data:image/');
   const safeDrivePreview =
     driveInput.trim() && !driveInput.trim().startsWith('data:image/')
       ? normalizeSafeImageUrl(driveInput.trim())
@@ -187,36 +147,56 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     e.target.value = '';
     if (!file) return;
 
-    setProcessingUpload(true);
+    setUploadingToDrive(true);
+    setUploadNotice(null);
     try {
-      const dataUrl = await resizeImageFileToDataUrl(file);
-      setDraftAvatarUrl(dataUrl);
-      setDriveInput('');
+      const uploaded = await runWithFeedback(
+        'Mengunggah foto ke Google Drive Anda...',
+        'Foto profil berhasil diunggah ke Google Drive Anda.',
+        () => uploadProfilePhotoToGoogleDrive(file)
+      );
+      setDraftAvatarUrl(uploaded.viewUrl);
+      setDriveInput(uploaded.viewUrl);
       setDrivePreviewError(false);
+      setUploadNotice(
+        uploaded.permissionShared
+          ? `Foto tersimpan di folder "E-Rapor Foto Profil" pada Google Drive Anda (${uploaded.fileName}). Klik "Simpan Profil" untuk menerapkan.`
+          : `Foto tersimpan di Google Drive Anda (${uploaded.fileName}), namun izin berbagi publik dibatasi oleh kebijakan domain Google Anda. Atur akses link file di Google Drive jika foto belum tampil.`
+      );
     } catch (err) {
-      notifyError(err instanceof Error ? err.message : 'Gagal memproses foto yang dipilih.');
+      notifyError(
+        err instanceof Error ? err.message : 'Gagal mengunggah foto ke Google Drive Anda.'
+      );
     } finally {
-      setProcessingUpload(false);
+      setUploadingToDrive(false);
     }
   };
 
   const handleDriveInputChange = (val: string) => {
     setDriveInput(val);
     setDraftAvatarUrl(val.trim());
+    setUploadNotice(null);
     setDrivePreviewError(false);
   };
 
   const handleUseDefaultGmail = () => {
     setDraftAvatarUrl('');
     setDriveInput('');
+    setUploadNotice(null);
     setDrivePreviewError(false);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanUrl = draftAvatarUrl.trim();
+    if (cleanUrl.startsWith('data:image/')) {
+      notifyError(
+        'Foto perangkat tidak disimpan langsung ke database. Silakan unggah lewat tombol Upload Foto dari Perangkat untuk menyimpan ke Google Drive Anda.'
+      );
+      return;
+    }
     if (cleanUrl && !normalizeSafeImageUrl(cleanUrl)) {
-      notifyError('Link foto tidak valid. Gunakan link Google Drive/URL https:// atau upload foto.');
+      notifyError('Link foto tidak valid. Gunakan link Google Drive atau URL https:// yang valid.');
       return;
     }
 
@@ -236,7 +216,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
           <div>
             <h2 className="text-base font-bold text-slate-950">Akun &amp; Foto Profil</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Atur foto akun menggunakan upload foto, link Google Drive, atau foto default Gmail.
+              Unggah foto langsung ke Google Drive Anda, tempel link Drive, atau pakai foto Gmail.
             </p>
           </div>
           <button
@@ -263,9 +243,10 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
               />
               <button
                 type="button"
+                disabled={uploadingToDrive}
                 onClick={() => fileInputRef.current?.click()}
-                title="Upload foto profil"
-                className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-blue-800 hover:bg-blue-900 text-white flex items-center justify-center border-2 border-white shadow-sm"
+                title="Upload foto profil ke Google Drive Anda"
+                className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-blue-800 hover:bg-blue-900 disabled:opacity-60 text-white flex items-center justify-center border-2 border-white shadow-sm"
               >
                 <Camera className="w-3.5 h-3.5" />
               </button>
@@ -286,9 +267,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                     ? gmailPhotoUrl
                       ? 'Sumber: Default Foto Akun Gmail'
                       : 'Sumber: Inisial Akun (Gmail belum ada foto)'
-                    : isUploadedPhoto
-                    ? 'Sumber: Upload Foto Perangkat'
-                    : 'Sumber: Link Gambar / Google Drive'}
+                    : 'Sumber: Google Drive Pribadi / Link Gambar'}
                 </span>
               </div>
             </div>
@@ -313,7 +292,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
             <div className="text-xs font-bold text-slate-900">Pilih Sumber Foto Profil</div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {/* Upload from device */}
+              {/* Upload from device directly to user's own Google Drive */}
               <input
                 ref={fileInputRef}
                 type="file"
@@ -323,23 +302,24 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
               />
               <button
                 type="button"
-                disabled={processingUpload}
+                disabled={uploadingToDrive}
                 onClick={() => fileInputRef.current?.click()}
-                className={`flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs font-semibold rounded-lg border transition-colors ${
-                  isUploadedPhoto
+                className={`flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                  isDriveSource
                     ? 'bg-blue-50 border-blue-700 text-blue-900'
                     : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
                 }`}
               >
                 <Upload className="w-4 h-4 shrink-0" />
-                {processingUpload ? 'Memproses Foto...' : 'Upload Foto dari Perangkat'}
+                {uploadingToDrive ? 'Mengunggah ke Drive...' : 'Upload Foto dari Perangkat'}
               </button>
 
               {/* Default Gmail photo */}
               <button
                 type="button"
+                disabled={uploadingToDrive}
                 onClick={handleUseDefaultGmail}
-                className={`flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs font-semibold rounded-lg border transition-colors ${
+                className={`flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                   isUsingDefaultGmail
                     ? 'bg-emerald-50 border-emerald-600 text-emerald-900'
                     : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
@@ -354,11 +334,24 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
               </button>
             </div>
 
+            <p className="text-[11px] text-slate-500">
+              Foto yang diunggah dari perangkat akan otomatis disimpan ke akun{' '}
+              <span className="font-semibold text-slate-700">Google Drive Anda sendiri</span>{' '}
+              (folder <span className="font-medium text-slate-700">E-Rapor Foto Profil</span>),
+              bukan ke database server.
+            </p>
+
+            {uploadNotice && (
+              <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 font-medium">
+                {uploadNotice}
+              </div>
+            )}
+
             {/* Google Drive link */}
             <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
               <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
                 <Link2 className="w-3.5 h-3.5 text-blue-800" />
-                Atau Tempel Link Google Drive
+                Link Google Drive Foto Profil
               </label>
               <input
                 type="url"
@@ -368,7 +361,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                 className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-800"
               />
               <p className="text-[11px] text-slate-500">
-                Pastikan akses file di Google Drive disetel ke{' '}
+                Terisi otomatis saat Anda mengunggah foto di atas, atau tempel link Google Drive lain
+                dengan akses{' '}
                 <span className="font-semibold text-slate-700">
                   &ldquo;Siapa saja yang memiliki link&rdquo;
                 </span>
@@ -411,7 +405,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                 onClose();
                 onLogout();
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 border border-red-200 rounded-lg transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 border border-red-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
               <LogOut className="w-3.5 h-3.5" />
               Keluar Akun
@@ -427,8 +421,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
               </button>
               <button
                 type="submit"
-                disabled={saving || processingUpload}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-800 hover:bg-blue-900 disabled:opacity-60 rounded-lg"
+                disabled={saving || uploadingToDrive}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-800 hover:bg-blue-900 disabled:opacity-60 rounded-lg whitespace-nowrap shrink-0"
               >
                 {saving ? (
                   <>Menyimpan...</>

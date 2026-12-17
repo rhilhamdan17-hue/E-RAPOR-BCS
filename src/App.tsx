@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import {
   Award,
   BarChart3,
@@ -25,7 +25,11 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { auth, googleAuthProvider } from './lib/firebase';
+import {
+  auth,
+  clearDriveAccessToken,
+  signInWithGoogleAndCacheToken,
+} from './lib/firebase';
 import { useActionFeedback } from './context/ActionFeedbackContext';
 import { AuthPortal, PortalRoleMode } from './components/AuthPortal';
 import { OverviewTab } from './components/OverviewTab';
@@ -204,7 +208,7 @@ export default function App() {
     setRequestedRoleView(portalRole);
     try {
       await runWithFeedback('Masuk dengan akun Google...', 'Berhasil masuk ke portal.', async () => {
-        await signInWithPopup(auth, googleAuthProvider);
+        await signInWithGoogleAndCacheToken();
       });
     } catch (err: unknown) {
       setAuthError(
@@ -219,6 +223,7 @@ export default function App() {
 
   const handleLogout = async () => {
     await runWithFeedback('Keluar dari sesi...', 'Berhasil keluar dari aplikasi.', async () => {
+      clearDriveAccessToken();
       await signOut(auth);
       setWorkspace(null);
       setRequestedRoleView(null);
