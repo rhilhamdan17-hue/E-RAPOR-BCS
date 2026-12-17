@@ -500,297 +500,294 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
     PORTAL_ROLES.find((role) => role.id === selectedRole) ?? PORTAL_ROLES[0];
 
   return (
-    <div className="min-h-screen w-full bg-[#e9edf5] flex items-center justify-center p-3 sm:p-6 lg:p-10">
-      {/* Crisp White Outer Frame Container matching reference UI */}
-      <div className="w-full max-w-[1060px] bg-white p-3.5 sm:p-5 rounded-xl shadow-[0_24px_60px_-15px_rgba(15,23,42,0.12)] grid grid-cols-1 lg:grid-cols-2 items-stretch">
-        {/* Left Cobalt-Blue Slideshow Showcase Panel */}
-        <div
-          onMouseEnter={() => setIsSlidePaused(true)}
-          onMouseLeave={() => setIsSlidePaused(false)}
-          className="relative bg-[#1946f5] text-white rounded-lg overflow-hidden px-6 py-7 sm:px-9 sm:py-9 lg:px-10 lg:py-10 flex flex-col justify-between min-h-[450px] lg:min-h-[600px]"
-        >
-          {/* Decorative background shapes inspired by reference UI */}
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-            {/* Soft overlapping squares mid-left */}
-            <div className="absolute left-12 top-28 w-12 h-12 rounded bg-white/10" />
-            <div className="absolute left-16 top-32 w-10 h-10 rounded border border-white/15" />
-            {/* Top-right vertical dashed stripes */}
-            <svg className="absolute right-3 top-2 w-12 h-24 opacity-25" viewBox="0 0 48 96">
-              <g stroke="#ffffff" strokeWidth="1.5" strokeDasharray="4 4">
-                <line x1="8" y1="0" x2="8" y2="96" />
-                <line x1="18" y1="0" x2="18" y2="96" />
-                <line x1="28" y1="0" x2="28" y2="96" />
-                <line x1="38" y1="0" x2="38" y2="96" />
-              </g>
-            </svg>
-            {/* Bottom-left subtle dot grid */}
-            <div className="absolute left-5 bottom-5 grid grid-cols-5 gap-2 opacity-25">
-              {Array.from({ length: 20 }).map((_, dotIdx) => (
-                <span key={dotIdx} className="w-1 h-1 rounded-full bg-white" />
-              ))}
-            </div>
-            {/* Soft translucent quarter circle bottom-right */}
-            <div className="absolute -right-10 bottom-20 w-40 h-40 rounded-full bg-white/10" />
+    <div className="w-full min-h-screen lg:h-[100dvh] lg:overflow-hidden bg-white lg:p-3.5 grid grid-cols-1 lg:grid-cols-2 items-stretch">
+      {/* Left Cobalt-Blue Slideshow Showcase Panel */}
+      <div
+        onMouseEnter={() => setIsSlidePaused(true)}
+        onMouseLeave={() => setIsSlidePaused(false)}
+        className="relative bg-[#1946f5] text-white lg:rounded-xl overflow-hidden px-6 py-6 sm:px-9 sm:py-7 lg:px-10 lg:py-7 flex flex-col justify-between min-h-[400px] lg:min-h-0 lg:h-full"
+      >
+        {/* Decorative background shapes inspired by reference UI */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          {/* Soft overlapping squares mid-left */}
+          <div className="absolute left-12 top-24 w-12 h-12 rounded bg-white/10" />
+          <div className="absolute left-16 top-28 w-10 h-10 rounded border border-white/15" />
+          {/* Top-right vertical dashed stripes */}
+          <svg className="absolute right-3 top-2 w-12 h-24 opacity-25" viewBox="0 0 48 96">
+            <g stroke="#ffffff" strokeWidth="1.5" strokeDasharray="4 4">
+              <line x1="8" y1="0" x2="8" y2="96" />
+              <line x1="18" y1="0" x2="18" y2="96" />
+              <line x1="28" y1="0" x2="28" y2="96" />
+              <line x1="38" y1="0" x2="38" y2="96" />
+            </g>
+          </svg>
+          {/* Bottom-left subtle dot grid */}
+          <div className="absolute left-5 bottom-5 grid grid-cols-5 gap-2 opacity-25">
+            {Array.from({ length: 20 }).map((_, dotIdx) => (
+              <span key={dotIdx} className="w-1 h-1 rounded-full bg-white" />
+            ))}
           </div>
-
-          {/* Top-Left Brand Lockup */}
-          <div className="relative z-10 flex items-center gap-2.5">
-            {safeLogoUrl && !logoFailed ? (
-              <span className="w-7 h-7 rounded-lg bg-white p-0.5 inline-flex items-center justify-center shrink-0 overflow-hidden">
-                <img
-                  src={safeLogoUrl}
-                  alt={loginConfig.schoolName}
-                  onError={() => setLogoFailed(true)}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain"
-                />
-              </span>
-            ) : (
-              <span className="w-7 h-7 rounded-lg bg-white text-[#1946f5] inline-flex items-center justify-center shrink-0">
-                <BookOpen className="w-4 h-4" />
-              </span>
-            )}
-            <span className="font-display font-bold text-base sm:text-[17px] tracking-tight truncate">
-              {loginConfig.schoolName || 'E-Rapor Digital'}
-            </span>
-          </div>
-
-          {/* Centerpiece Slide Visual (Drive Image or Crisp Built-in Preview Card) */}
-          <div className="relative z-10 my-6 flex items-center justify-center">
-            {slides.length > 1 && (
-              <button
-                type="button"
-                aria-label="Slide sebelumnya"
-                onClick={() =>
-                  setActiveSlideIdx((prev) => (prev - 1 + slides.length) % slides.length)
-                }
-                className="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors absolute left-0 z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-            )}
-
-            {showCustomDriveImage && activeSlideImageUrl ? (
-              <div className="w-full max-w-[330px] mx-auto bg-white rounded-2xl p-2 shadow-[0_24px_48px_-12px_rgba(9,20,66,0.45)]">
-                <div className="aspect-[16/11] w-full rounded-xl overflow-hidden bg-slate-100">
-                  <img
-                    src={activeSlideImageUrl}
-                    alt={activeSlide.title}
-                    onError={() =>
-                      setFailedSlideImages((prev) => ({
-                        ...prev,
-                        [activeSlide.id]: true,
-                      }))
-                    }
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-              </div>
-            ) : (
-              <DefaultSlidePreviewCard slideIndex={safeActiveIdx} />
-            )}
-
-            {slides.length > 1 && (
-              <button
-                type="button"
-                aria-label="Slide berikutnya"
-                onClick={() => setActiveSlideIdx((prev) => (prev + 1) % slides.length)}
-                className="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors absolute right-0 z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-
-          {/* Bottom Centered Headline, Description & Pagination Dots */}
-          <div className="relative z-10 text-center space-y-2.5 max-w-[360px] mx-auto">
-            <h2 className="font-display text-[22px] sm:text-[26px] font-bold tracking-tight leading-snug">
-              {activeSlide.title}
-            </h2>
-            {activeSlide.description && (
-              <p className="text-[12.5px] sm:text-[13px] text-blue-100/90 leading-relaxed">
-                {activeSlide.description}
-              </p>
-            )}
-
-            {slides.length > 1 && (
-              <div
-                className="flex items-center justify-center gap-1.5 pt-2"
-                role="tablist"
-                aria-label="Pilih slide informasi"
-              >
-                {slides.map((slide, idx) => {
-                  const isCurrent = idx === safeActiveIdx;
-                  return (
-                    <button
-                      key={slide.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={isCurrent}
-                      aria-label={`Slide ${idx + 1}: ${slide.title}`}
-                      onClick={() => setActiveSlideIdx(idx)}
-                      className={`h-1.5 rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-                        isCurrent
-                          ? 'w-6 bg-white'
-                          : 'w-1.5 bg-white/40 hover:bg-white/75'
-                      }`}
-                    />
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          {/* Soft translucent quarter circle bottom-right */}
+          <div className="absolute -right-10 bottom-16 w-40 h-40 rounded-full bg-white/10" />
         </div>
 
-        {/* Right Pure-White Login & Public NISN Lookup Panel */}
-        <div className="bg-white px-4 py-7 sm:px-9 sm:py-9 lg:px-12 lg:py-10 flex flex-col justify-between">
-          <div className="my-auto w-full max-w-[360px] mx-auto space-y-5">
-            {/* Heading */}
-            <div className="text-center space-y-1">
-              <h1 className="font-display text-[23px] sm:text-[25px] font-bold tracking-tight text-slate-950">
-                Masuk ke E-Rapor
-              </h1>
-              <p className="text-[13px] text-slate-400">
-                Kelola nilai sekolah atau cek rapor peserta didik
-              </p>
-            </div>
+        {/* Top-Left Brand Lockup */}
+        <div className="relative z-10 flex items-center gap-2.5 shrink-0">
+          {safeLogoUrl && !logoFailed ? (
+            <span className="w-7 h-7 rounded-lg bg-white p-0.5 inline-flex items-center justify-center shrink-0 overflow-hidden">
+              <img
+                src={safeLogoUrl}
+                alt={loginConfig.schoolName}
+                onError={() => setLogoFailed(true)}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain"
+              />
+            </span>
+          ) : (
+            <span className="w-7 h-7 rounded-lg bg-white text-[#1946f5] inline-flex items-center justify-center shrink-0">
+              <BookOpen className="w-4 h-4" />
+            </span>
+          )}
+          <span className="font-display font-bold text-base sm:text-[17px] tracking-tight truncate">
+            {loginConfig.schoolName || 'E-Rapor Digital'}
+          </span>
+        </div>
 
-            {/* Staff / Teacher Portal Role Grid + Google Sign-In */}
-            <div className="space-y-3">
-              <div
-                className="grid grid-cols-2 gap-2"
-                role="group"
-                aria-label="Pilih portal peran"
-              >
-                {PORTAL_ROLES.map((role) => {
-                  const Icon = role.icon;
-                  const isActive = selectedRole === role.id;
-                  return (
-                    <button
-                      key={role.id}
-                      type="button"
-                      aria-pressed={isActive}
-                      onClick={() => setSelectedRole(role.id)}
-                      className={`text-left px-3 py-2.5 rounded-xl border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1946f5] ${
-                        isActive
-                          ? 'border-[#1946f5] bg-[#eff4ff] text-slate-950'
-                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <Icon
-                            className={`w-3.5 h-3.5 shrink-0 ${
-                              isActive ? 'text-[#1946f5]' : 'text-slate-400'
-                            }`}
-                          />
-                          <span className="text-[13px] font-semibold truncate">
-                            {role.label}
-                          </span>
-                        </div>
-                        {isActive && (
-                          <Check className="w-3.5 h-3.5 text-[#1946f5] shrink-0" />
-                        )}
+        {/* Centerpiece Slide Visual (Drive Image or Crisp Built-in Preview Card) */}
+        <div className="relative z-10 my-3 flex-1 min-h-0 flex items-center justify-center">
+          {slides.length > 1 && (
+            <button
+              type="button"
+              aria-label="Slide sebelumnya"
+              onClick={() =>
+                setActiveSlideIdx((prev) => (prev - 1 + slides.length) % slides.length)
+              }
+              className="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors absolute left-0 z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          )}
+
+          {showCustomDriveImage && activeSlideImageUrl ? (
+            <div className="w-full max-w-[330px] mx-auto bg-white rounded-2xl p-2 shadow-[0_24px_48px_-12px_rgba(9,20,66,0.45)]">
+              <div className="aspect-[16/11] w-full rounded-xl overflow-hidden bg-slate-100">
+                <img
+                  src={activeSlideImageUrl}
+                  alt={activeSlide.title}
+                  onError={() =>
+                    setFailedSlideImages((prev) => ({
+                      ...prev,
+                      [activeSlide.id]: true,
+                    }))
+                  }
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            </div>
+          ) : (
+            <DefaultSlidePreviewCard slideIndex={safeActiveIdx} />
+          )}
+
+          {slides.length > 1 && (
+            <button
+              type="button"
+              aria-label="Slide berikutnya"
+              onClick={() => setActiveSlideIdx((prev) => (prev + 1) % slides.length)}
+              className="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors absolute right-0 z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        {/* Bottom Centered Headline, Description & Pagination Dots */}
+        <div className="relative z-10 text-center space-y-2 max-w-[380px] mx-auto shrink-0">
+          <h2 className="font-display text-xl sm:text-[23px] lg:text-[25px] font-bold tracking-tight leading-snug">
+            {activeSlide.title}
+          </h2>
+          {activeSlide.description && (
+            <p className="text-[12.5px] sm:text-[13px] text-blue-100/90 leading-relaxed line-clamp-2">
+              {activeSlide.description}
+            </p>
+          )}
+
+          {slides.length > 1 && (
+            <div
+              className="flex items-center justify-center gap-1.5 pt-1.5"
+              role="tablist"
+              aria-label="Pilih slide informasi"
+            >
+              {slides.map((slide, idx) => {
+                const isCurrent = idx === safeActiveIdx;
+                return (
+                  <button
+                    key={slide.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isCurrent}
+                    aria-label={`Slide ${idx + 1}: ${slide.title}`}
+                    onClick={() => setActiveSlideIdx(idx)}
+                    className={`h-1.5 rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                      isCurrent
+                        ? 'w-6 bg-white'
+                        : 'w-1.5 bg-white/40 hover:bg-white/75'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Right Pure-White Login & Public NISN Lookup Panel */}
+      <div className="bg-white px-5 py-6 sm:px-10 sm:py-7 lg:px-12 lg:py-6 flex flex-col justify-between lg:h-full lg:overflow-y-auto">
+        <div className="my-auto w-full max-w-[376px] mx-auto space-y-4">
+          {/* Heading */}
+          <div className="text-center space-y-1">
+            <h1 className="font-display text-[22px] sm:text-[24px] font-bold tracking-tight text-slate-950">
+              Masuk ke E-Rapor
+            </h1>
+            <p className="text-[13px] text-slate-400">
+              Kelola nilai sekolah atau cek rapor peserta didik
+            </p>
+          </div>
+
+          {/* Staff / Teacher Portal Role Grid + Google Sign-In */}
+          <div className="space-y-2.5">
+            <div
+              className="grid grid-cols-2 gap-2"
+              role="group"
+              aria-label="Pilih portal peran"
+            >
+              {PORTAL_ROLES.map((role) => {
+                const Icon = role.icon;
+                const isActive = selectedRole === role.id;
+                return (
+                  <button
+                    key={role.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => setSelectedRole(role.id)}
+                    className={`text-left px-3 py-2 rounded-xl border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1946f5] ${
+                      isActive
+                        ? 'border-[#1946f5] bg-[#eff4ff] text-slate-950'
+                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Icon
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            isActive ? 'text-[#1946f5]' : 'text-slate-400'
+                          }`}
+                        />
+                        <span className="text-[13px] font-semibold truncate">
+                          {role.label}
+                        </span>
                       </div>
-                      <p className="text-[11px] text-slate-400 mt-0.5 truncate">
-                        {role.subtitle}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {authError && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2 p-2.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800"
-                >
-                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                  <span>{authError}</span>
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={handlePortalSignIn}
-                disabled={authLoading}
-                className="w-full h-11 inline-flex items-center justify-center gap-2.5 px-4 text-sm font-semibold text-white bg-[#1946f5] hover:bg-[#143ad4] disabled:opacity-60 rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1946f5] focus-visible:ring-offset-2 whitespace-nowrap shrink-0"
-              >
-                <span className="w-5 h-5 rounded-md bg-white inline-flex items-center justify-center shrink-0">
-                  <GoogleMark className="w-3.5 h-3.5" />
-                </span>
-                <span>
-                  {authLoading
-                    ? 'Menghubungkan Google...'
-                    : `Masuk ${activeRoleMeta.label} dengan Google`}
-                </span>
-              </button>
-
-              <label className="inline-flex items-center gap-2 cursor-pointer select-none text-xs text-slate-500">
-                <input
-                  type="checkbox"
-                  checked={rememberPortal}
-                  onChange={(e) => setRememberPortal(e.target.checked)}
-                  className="w-4 h-4 rounded border-slate-300 text-[#1946f5] focus:ring-[#1946f5]"
-                />
-                <span>Ingat pilihan portal di perangkat ini</span>
-              </label>
+                      {isActive && (
+                        <Check className="w-3.5 h-3.5 text-[#1946f5] shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                      {role.subtitle}
+                    </p>
+                  </button>
+                );
+              })}
             </div>
 
-            {/* Clean Divider */}
-            <div className="relative flex items-center py-0.5">
-              <div className="flex-grow border-t border-slate-200" />
-              <span className="mx-3 text-xs text-slate-400 whitespace-nowrap">
-                Atau cek rapor dengan NISN
+            {authError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 p-2.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800"
+              >
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <span>{authError}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handlePortalSignIn}
+              disabled={authLoading}
+              className="w-full h-10 inline-flex items-center justify-center gap-2.5 px-4 text-sm font-semibold text-white bg-[#1946f5] hover:bg-[#143ad4] disabled:opacity-60 rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1946f5] focus-visible:ring-offset-2 whitespace-nowrap shrink-0"
+            >
+              <span className="w-5 h-5 rounded-md bg-white inline-flex items-center justify-center shrink-0">
+                <GoogleMark className="w-3.5 h-3.5" />
               </span>
-              <div className="flex-grow border-t border-slate-200" />
+              <span>
+                {authLoading
+                  ? 'Menghubungkan Google...'
+                  : `Masuk ${activeRoleMeta.label} dengan Google`}
+              </span>
+            </button>
+
+            <label className="inline-flex items-center gap-2 cursor-pointer select-none text-xs text-slate-500">
+              <input
+                type="checkbox"
+                checked={rememberPortal}
+                onChange={(e) => setRememberPortal(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-[#1946f5] focus:ring-[#1946f5]"
+              />
+              <span>Ingat pilihan portal di perangkat ini</span>
+            </label>
+          </div>
+
+          {/* Clean Divider */}
+          <div className="relative flex items-center py-0.5">
+            <div className="flex-grow border-t border-slate-200" />
+            <span className="mx-3 text-xs text-slate-400 whitespace-nowrap">
+              Atau cek rapor dengan NISN
+            </span>
+            <div className="flex-grow border-t border-slate-200" />
+          </div>
+
+          {/* Student NISN Report Lookup */}
+          <form onSubmit={handleLookup} className="space-y-2">
+            <div>
+              <label htmlFor="portal-nisn" className="sr-only">
+                Nomor NISN Peserta Didik
+              </label>
+              <input
+                id="portal-nisn"
+                type="text"
+                inputMode="numeric"
+                value={nisn}
+                onChange={(e) => setNisn(e.target.value)}
+                placeholder="Masukkan NISN murid (contoh: 0094128801)"
+                required
+                className="w-full h-10 px-3.5 text-sm font-mono text-slate-900 placeholder:font-sans placeholder:text-slate-400 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1946f5]/15 focus:border-[#1946f5]"
+              />
             </div>
 
-            {/* Student NISN Report Lookup */}
-            <form onSubmit={handleLookup} className="space-y-2.5">
-              <div>
-                <label htmlFor="portal-nisn" className="sr-only">
-                  Nomor NISN Peserta Didik
-                </label>
-                <input
-                  id="portal-nisn"
-                  type="text"
-                  inputMode="numeric"
-                  value={nisn}
-                  onChange={(e) => setNisn(e.target.value)}
-                  placeholder="Masukkan NISN murid (contoh: 0094128801)"
-                  required
-                  className="w-full h-11 px-3.5 text-sm font-mono text-slate-900 placeholder:font-sans placeholder:text-slate-400 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1946f5]/15 focus:border-[#1946f5]"
-                />
-              </div>
-
-              {lookupError && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2 p-2.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800"
-                >
-                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                  <span>{lookupError}</span>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={lookupLoading}
-                className="w-full h-11 inline-flex items-center justify-center gap-2 px-4 text-sm font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 disabled:opacity-60 rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1946f5] whitespace-nowrap shrink-0"
+            {lookupError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 p-2.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800"
               >
-                <Search className="w-4 h-4 text-slate-500 shrink-0" />
-                <span>{lookupLoading ? 'Mencari Rapor...' : 'Lihat Rapor Murid'}</span>
-              </button>
-            </form>
-          </div>
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <span>{lookupError}</span>
+              </div>
+            )}
 
-          {/* Bottom Footer Bar matching reference UI */}
-          <div className="pt-6 mt-6 flex items-center justify-between text-xs text-slate-400 max-w-[360px] w-full mx-auto lg:max-w-none">
-            <span>Kurikulum Merdeka</span>
-            <span>E-Rapor Digital · PostgreSQL</span>
-          </div>
+            <button
+              type="submit"
+              disabled={lookupLoading}
+              className="w-full h-10 inline-flex items-center justify-center gap-2 px-4 text-sm font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 disabled:opacity-60 rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1946f5] whitespace-nowrap shrink-0"
+            >
+              <Search className="w-4 h-4 text-slate-500 shrink-0" />
+              <span>{lookupLoading ? 'Mencari Rapor...' : 'Lihat Rapor Murid'}</span>
+            </button>
+          </form>
+        </div>
+
+        {/* Bottom Footer Bar matching reference UI */}
+        <div className="pt-3 mt-2 flex items-center justify-between text-xs text-slate-400 max-w-[376px] w-full mx-auto lg:max-w-none shrink-0">
+          <span>Kurikulum Merdeka</span>
+          <span>E-Rapor Digital · PostgreSQL</span>
         </div>
       </div>
     </div>
