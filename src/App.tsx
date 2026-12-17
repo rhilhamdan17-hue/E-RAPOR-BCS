@@ -18,6 +18,7 @@ import {
   Menu,
   Printer,
   ScrollText,
+  Search,
   Settings,
   TableProperties,
   UserCog,
@@ -34,7 +35,7 @@ import { StudentsTab } from './components/StudentsTab';
 import { ClassesTab } from './components/ClassesTab';
 import { SubjectsTab } from './components/SubjectsTab';
 import { CpTpTab } from './components/CpTpTab';
-import { AttendanceExtraTab } from './components/AttendanceExtraTab';
+import { AttendanceExtraTab, HomeroomMetaBatchItem } from './components/AttendanceExtraTab';
 import { ExtracurricularTab } from './components/ExtracurricularTab';
 import { KokurikulerTab } from './components/KokurikulerTab';
 import { LedgerTab } from './components/LedgerTab';
@@ -99,7 +100,10 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showPromotionModal, setShowPromotionModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [quickSearch, setQuickSearch] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (mainScrollRef.current) {
@@ -256,6 +260,20 @@ export default function App() {
         : 'Data murid berhasil diperbarui.',
       async () => {
         await apiFetch(`/api/students/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+        await loadWorkspace();
+      }
+    );
+  };
+
+  const handleSaveStudentMetaBatch = async (items: HomeroomMetaBatchItem[]) => {
+    await runWithFeedback(
+      'Menyimpan absensi & catatan wali kelas...',
+      `Data absensi dan catatan wali kelas untuk ${items.length} murid berhasil disimpan.`,
+      async () => {
+        await apiFetch('/api/students/homeroom-meta-batch', {
+          method: 'PUT',
+          body: JSON.stringify({ items }),
+        });
         await loadWorkspace();
       }
     );
@@ -1206,6 +1224,33 @@ export default function App() {
     }
   }, [navItems, activeTab]);
 
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setSearchFocused(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const searchResults = useMemo(() => {
+    const q = quickSearch.trim().toLowerCase();
+    if (!q || !workspace) return { menus: [], students: [] };
+    const matchedMenus = navItems
+      .filter((item) => item.label.toLowerCase().includes(q))
+      .slice(0, 5);
+    const matchedStudents = workspace.students
+      .filter(
+        (st) =>
+          st.fullName.toLowerCase().includes(q) ||
+          st.nisn.toLowerCase().includes(q) ||
+          st.className.toLowerCase().includes(q)
+      )
+      .slice(0, 5);
+    return { menus: matchedMenus, students: matchedStudents };
+  }, [quickSearch, navItems, workspace]);
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center">
@@ -1332,19 +1377,24 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden print:h-auto print:overflow-visible bg-slate-50 flex">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden print:h-auto print:overflow-visible bg-[#f4f7fb] flex">
       {/* Desktop Sidebar */}
-      <aside className="no-print hidden lg:flex lg:flex-col lg:h-full w-64 bg-white border-r border-slate-200 shrink-0 overflow-y-auto overscroll-contain">
-        <div className="px-6 py-4 border-b border-slate-200 shrink-0 bg-white sticky top-0 z-10">
-          <span className="font-display text-lg font-bold tracking-tight text-slate-950 whitespace-nowrap">
-            E-Rapor Digital
+      <aside className="no-print hidden lg:flex lg:flex-col lg:h-full w-64 bg-white border-r border-slate-200/80 shrink-0 overflow-y-auto overscroll-contain">
+        {/* Vibrant Cobalt-Blue Top Brand Cap */}
+        <div className="bg-gradient-to-b from-[#1e6af0] to-[#1757d6] text-white px-5 pt-6 pb-9 text-center shrink-0">
+          <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/25 mx-auto flex items-center justify-center">
+            <GraduationCap className="w-6 h-6 text-white" />
+          </div>
+          <span className="block font-display text-xl font-bold tracking-tight mt-2.5">
+            E-Rapor
           </span>
-          <p className="text-xs text-slate-500 mt-1 truncate">
+          <p className="text-[11px] text-blue-100/90 mt-1 leading-snug line-clamp-2">
             {workspace.schoolSettings.schoolName}
           </p>
         </div>
 
-        <nav className="flex-1 px-3 py-4 space-y-5">
+        {/* White Curved Nav Container overlapping Blue Cap */}
+        <nav className="relative z-10 -mt-4 bg-white rounded-t-3xl flex-1 px-3.5 pt-5 pb-4 space-y-5">
           {navGroups.map((group) => (
             <div key={group.category} className="space-y-1">
               <div className="px-3 pb-1 text-[11px] font-semibold text-slate-400">
@@ -1358,13 +1408,13 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => setActiveTab(item.id)}
-                    className={`w-full flex items-center gap-3 px-3.5 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-[13.5px] font-medium rounded-xl transition-colors whitespace-nowrap ${
                       active
-                        ? 'bg-blue-50 text-blue-900 font-semibold'
-                        : 'text-slate-600 hover:text-slate-950 hover:bg-slate-100'
+                        ? 'bg-[#1967e7] text-white font-semibold shadow-[0_6px_16px_-4px_rgba(25,103,231,0.45)]'
+                        : 'text-slate-600 hover:text-slate-950 hover:bg-slate-100/80'
                     }`}
                   >
-                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-800' : 'text-slate-400'}`} />
+                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-slate-400'}`} />
                     <span className="truncate">{item.label}</span>
                   </button>
                 );
@@ -1373,42 +1423,16 @@ export default function App() {
           ))}
         </nav>
 
-        <div className="px-3.5 py-3 border-t border-slate-200 space-y-2.5 shrink-0">
+        <div className="px-3.5 py-3 border-t border-slate-100 bg-white space-y-2.5 shrink-0">
           {renderRoleSwitcher()}
 
           <button
             type="button"
-            onClick={() => setShowProfileModal(true)}
-            className="w-full flex items-center gap-2.5 text-left p-1.5 -m-1.5 rounded-lg hover:bg-slate-100 transition-colors"
-            title="Atur akun & foto profil"
-          >
-            <UserAvatarBadge
-              customAvatarUrl={workspace.currentMember.avatarUrl}
-              gmailPhotoUrl={firebaseUser.photoURL}
-              name={workspace.currentMember.name || workspace.user.name}
-              email={workspace.user.email}
-              sizeClass="w-8 h-8"
-              textSizeClass="text-[11px]"
-            />
-            <div className="text-xs min-w-0 flex-1">
-              <p className="font-semibold text-slate-900 truncate">
-                {workspace.currentMember.name || workspace.user.name}
-              </p>
-              <p className="text-slate-500 truncate">{workspace.user.email}</p>
-              {roleLabels.length > 0 && (
-                <p className="text-[11px] font-medium text-blue-800 mt-0.5 truncate">
-                  {roleLabels.join(' · ')}
-                </p>
-              )}
-            </div>
-          </button>
-          <button
-            type="button"
             onClick={handleLogout}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:text-red-700 hover:bg-red-50 border border-slate-200 rounded-lg transition-colors"
+            className="w-full inline-flex items-center justify-start gap-2.5 px-3.5 py-2 text-xs font-semibold text-red-600 hover:text-red-700 hover:bg-red-50 rounded-xl transition-colors"
           >
-            <LogOut className="w-3.5 h-3.5" />
-            Keluar Akun
+            <LogOut className="w-4 h-4 shrink-0" />
+            <span>Keluar Akun</span>
           </button>
         </div>
       </aside>
@@ -1421,19 +1445,29 @@ export default function App() {
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside className="relative z-10 w-64 bg-white h-full flex flex-col border-r border-slate-200 overflow-y-auto overscroll-contain">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between shrink-0 bg-white sticky top-0 z-10">
-              <span className="font-display text-base font-bold text-slate-950">
-                E-Rapor Digital
-              </span>
+            <div className="bg-gradient-to-b from-[#1e6af0] to-[#1757d6] text-white px-5 pt-5 pb-8 shrink-0 relative">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="p-1.5 text-slate-500 hover:text-slate-900"
+                aria-label="Tutup menu"
+                className="absolute top-3 right-3 p-1.5 text-white/80 hover:text-white rounded-lg hover:bg-white/15"
               >
                 <X className="w-4 h-4" />
               </button>
+              <div className="text-center pt-1">
+                <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 mx-auto flex items-center justify-center">
+                  <GraduationCap className="w-5 h-5 text-white" />
+                </div>
+                <span className="block font-display text-lg font-bold tracking-tight mt-2">
+                  E-Rapor
+                </span>
+                <p className="text-[11px] text-blue-100/90 mt-0.5 truncate">
+                  {workspace.schoolSettings.schoolName}
+                </p>
+              </div>
             </div>
-            <nav className="flex-1 px-3 py-4 space-y-5">
+
+            <nav className="relative z-10 -mt-4 bg-white rounded-t-3xl flex-1 px-3.5 pt-5 pb-4 space-y-5">
               {navGroups.map((group) => (
                 <div key={group.category} className="space-y-1">
                   <div className="px-3 pb-1 text-[11px] font-semibold text-slate-400">
@@ -1450,13 +1484,13 @@ export default function App() {
                           setActiveTab(item.id);
                           setMobileMenuOpen(false);
                         }}
-                        className={`w-full flex items-center gap-3 px-3.5 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                        className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-[13.5px] font-medium rounded-xl transition-colors whitespace-nowrap ${
                           active
-                            ? 'bg-blue-50 text-blue-900 font-semibold'
-                            : 'text-slate-600 hover:bg-slate-100'
+                            ? 'bg-[#1967e7] text-white font-semibold shadow-[0_6px_16px_-4px_rgba(25,103,231,0.45)]'
+                            : 'text-slate-600 hover:bg-slate-100/80'
                         }`}
                       >
-                        <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-800' : 'text-slate-400'}`} />
+                        <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-slate-400'}`} />
                         <span className="truncate">{item.label}</span>
                       </button>
                     );
@@ -1464,14 +1498,14 @@ export default function App() {
                 </div>
               ))}
             </nav>
-            <div className="px-3.5 py-3 border-t border-slate-200 space-y-2.5 shrink-0">
+            <div className="px-3.5 py-3 border-t border-slate-100 bg-white space-y-2.5 shrink-0">
               {renderRoleSwitcher()}
               <button
                 type="button"
                 onClick={handleLogout}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-700 border border-slate-200 rounded-lg"
+                className="w-full inline-flex items-center justify-start gap-2.5 px-3.5 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 rounded-xl"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut className="w-4 h-4" />
                 Keluar Akun
               </button>
             </div>
@@ -1481,7 +1515,7 @@ export default function App() {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 lg:h-full lg:overflow-hidden print:h-auto print:overflow-visible">
-        <header className="no-print shrink-0 bg-white border-b border-slate-200 px-4 sm:px-8 py-3.5 flex items-center justify-between gap-6">
+        <header className="no-print shrink-0 bg-white border-b border-slate-200/80 px-4 sm:px-7 py-3 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -1491,27 +1525,118 @@ export default function App() {
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="text-xs sm:text-sm text-slate-500 truncate">
-              <span>{workspace.schoolSettings.schoolName}</span>
-              {activeNavGroup && (
-                <>
-                  <span className="mx-2">/</span>
-                  <span>{activeNavGroup.category}</span>
-                </>
-              )}
-              <span className="mx-2">/</span>
-              <span className="font-semibold text-slate-900">{activeNavLabel}</span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-display text-base sm:text-lg font-bold text-slate-950 truncate">
+                  {activeNavLabel}
+                </span>
+                {activeNavGroup && (
+                  <span className="hidden xl:inline text-xs text-slate-400 truncate">
+                    · {activeNavGroup.category}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <span className="hidden md:inline text-xs text-slate-500">
-              Semester {workspace.schoolSettings.semester} · {workspace.schoolSettings.academicYear}
+          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+            {/* Functional Quick Search Bar */}
+            <div ref={searchBoxRef} className="relative hidden md:block w-60 lg:w-72">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={quickSearch}
+                onFocus={() => setSearchFocused(true)}
+                onChange={(e) => {
+                  setQuickSearch(e.target.value);
+                  setSearchFocused(true);
+                }}
+                placeholder="Cari menu atau nama murid..."
+                aria-label="Cari menu atau nama murid"
+                className="w-full h-9 pl-9 pr-3 text-xs bg-slate-100/80 border border-slate-200/80 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-[#1967e7] focus:ring-2 focus:ring-[#1967e7]/15"
+              />
+              {searchFocused && quickSearch.trim().length > 0 && (
+                <div className="absolute right-0 mt-1.5 w-80 bg-white border border-slate-200 rounded-xl shadow-lg z-40 py-2 max-h-80 overflow-y-auto">
+                  {searchResults.menus.length === 0 && searchResults.students.length === 0 ? (
+                    <div className="px-3.5 py-3 text-xs text-slate-500 text-center">
+                      Tidak ditemukan hasil untuk &ldquo;{quickSearch}&rdquo;.
+                    </div>
+                  ) : (
+                    <>
+                      {searchResults.menus.length > 0 && (
+                        <div className="px-2 pb-1">
+                          <div className="px-2 py-1 text-[10px] font-semibold text-slate-400">
+                            Menu Aplikasi
+                          </div>
+                          {searchResults.menus.map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => {
+                                setActiveTab(m.id);
+                                setQuickSearch('');
+                                setSearchFocused(false);
+                              }}
+                              className="w-full text-left px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-blue-50 hover:text-[#1967e7] rounded-lg flex items-center justify-between"
+                            >
+                              <span className="truncate">{m.label}</span>
+                              <span className="text-[10px] text-slate-400 shrink-0">Buka</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {searchResults.students.length > 0 && (
+                        <div className="px-2 pt-1 border-t border-slate-100">
+                          <div className="px-2 py-1 text-[10px] font-semibold text-slate-400">
+                            Peserta Didik
+                          </div>
+                          {searchResults.students.map((st) => {
+                            const canOpen =
+                              workspace.currentMember.isAdmin ||
+                              (st.classId !== null &&
+                                st.classId !== undefined &&
+                                workspace.currentMember.homeroomClassIds.includes(st.classId));
+                            return (
+                              <button
+                                key={st.id}
+                                type="button"
+                                onClick={() => {
+                                  if (canOpen) {
+                                    handleOpenStudentReport(st.id);
+                                  } else if (navItems.some((n) => n.id === 'students')) {
+                                    setActiveTab('students');
+                                  }
+                                  setQuickSearch('');
+                                  setSearchFocused(false);
+                                }}
+                                className="w-full text-left px-2.5 py-1.5 text-xs hover:bg-blue-50 rounded-lg flex items-center justify-between gap-2"
+                              >
+                                <span className="font-medium text-slate-800 truncate">
+                                  {st.fullName}
+                                </span>
+                                <span className="text-[10px] text-slate-400 shrink-0">
+                                  Kelas {st.className}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <span className="hidden xl:inline text-xs font-medium text-slate-500 whitespace-nowrap">
+              Sem. {workspace.schoolSettings.semester} · {workspace.schoolSettings.academicYear}
             </span>
+
+            {/* Profile Lockup matching reference top-right header */}
             <button
               type="button"
               onClick={() => setShowProfileModal(true)}
-              className="inline-flex items-center gap-2.5 pl-1.5 pr-3 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2.5 pl-1.5 pr-2 py-1 rounded-xl hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
               title="Akun & Pengaturan Foto Profil"
             >
               <UserAvatarBadge
@@ -1519,13 +1644,18 @@ export default function App() {
                 gmailPhotoUrl={firebaseUser.photoURL}
                 name={workspace.currentMember.name || workspace.user.name}
                 email={workspace.user.email}
-                sizeClass="w-7 h-7"
+                sizeClass="w-8 h-8"
                 textSizeClass="text-[11px]"
               />
-              <span className="hidden sm:inline text-xs font-semibold text-slate-800 max-w-[140px] truncate">
-                {workspace.currentMember.name || workspace.user.name}
-              </span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+              <div className="hidden sm:block text-left min-w-0 max-w-[165px]">
+                <p className="text-xs font-semibold text-slate-900 truncate">
+                  Halo, {workspace.currentMember.name || workspace.user.name}
+                </p>
+                <p className="text-[10.5px] text-slate-500 truncate">
+                  {roleLabels[0] || workspace.user.email}
+                </p>
+              </div>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
             </button>
           </div>
         </header>
@@ -1534,7 +1664,7 @@ export default function App() {
           ref={mainScrollRef}
           className="flex-1 min-h-0 overflow-y-auto overscroll-contain print:overflow-visible print:h-auto"
         >
-          <main className="p-4 sm:p-8 max-w-[1320px] w-full mx-auto">
+          <main className="p-4 sm:p-7 max-w-[1360px] w-full mx-auto">
           {roleMismatchNotice && (
             <div className="mb-5 p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs font-medium text-amber-900 flex items-center justify-between gap-3">
               <span>{roleMismatchNotice}</span>
@@ -1692,6 +1822,7 @@ export default function App() {
               extracurricularActivities={workspace.extracurricularActivities}
               members={workspace.members}
               onSaveStudentMeta={handleUpdateStudent}
+              onSaveStudentMetaBatch={handleSaveStudentMetaBatch}
               onOpenExtracurriculars={
                 workspace.currentMember.isAdmin ||
                 workspace.currentMember.coachedActivityIds.length > 0
@@ -1860,6 +1991,11 @@ export default function App() {
               onOpenBackup={() => setActiveTab('backup')}
             />
           )}
+
+          <footer className="no-print mt-8 pt-4 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+            <span>© {new Date().getFullYear()} E-Rapor Digital · Kurikulum Merdeka</span>
+            <span>{workspace.schoolSettings.schoolName}</span>
+          </footer>
           </main>
         </div>
       </div>

@@ -29,6 +29,7 @@ import {
   deleteStudent,
   deleteSubject,
   exportBackupSnapshot,
+  getPublicLoginConfig,
   getSemesterBackupPayload,
   getWorkspaceData,
   lookupPublicReport,
@@ -53,6 +54,7 @@ import {
   updateSchoolMajor,
   updateSchoolSettings,
   updateStudent,
+  updateStudentsHomeroomMetaBatch,
   updateSubject,
   upsertGradesBatch,
   upsertSchoolMember,
@@ -110,6 +112,17 @@ app.use('/api', async (_req, res, next) => {
   } catch (error) {
     console.error('Database schema initialization failed:', error);
     res.status(500).json({ error: 'Koneksi atau inisialisasi database gagal.' });
+  }
+});
+
+// Public login slideshow & school branding config (non-sensitive)
+app.get('/api/public/login-config', async (_req, res) => {
+  try {
+    const config = await getPublicLoginConfig();
+    res.json(config);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Gagal memuat konfigurasi login.';
+    res.status(500).json({ error: msg });
   }
 });
 
@@ -251,6 +264,10 @@ app.put('/api/settings', requireAuth, async (req: AuthRequest, res) => {
           ? Boolean(body.coverShowSignatureImage)
           : undefined,
       portalEnabled: Boolean(body.portalEnabled),
+      loginSlidesJson:
+        body.loginSlidesJson !== undefined
+          ? String(body.loginSlidesJson)
+          : undefined,
     });
     res.json(updated);
   } catch (error: unknown) {
@@ -501,6 +518,28 @@ app.post('/api/students/import', requireAuth, async (req: AuthRequest, res) => {
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Gagal mengimpor siswa.';
     const status = msg.includes('Tidak ada baris') ? 403 : 500;
+    res.status(status).json({ error: msg });
+  }
+});
+
+app.put('/api/students/homeroom-meta-batch', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    const items = rawItems.map((row: Record<string, unknown>) => ({
+      studentId: Number(row?.studentId),
+      sickDays: Math.max(0, Number(row?.sickDays) || 0),
+      permitDays: Math.max(0, Number(row?.permitDays) || 0),
+      absentDays: Math.max(0, Number(row?.absentDays) || 0),
+      homeroomNote: String(row?.homeroomNote ?? ''),
+      promotionStatus: String(row?.promotionStatus ?? 'Naik ke Kelas Berikutnya'),
+      isPublished: Boolean(row?.isPublished),
+    }));
+    const result = await updateStudentsHomeroomMetaBatch(req.ctx!, items);
+    res.json(result);
+  } catch (error: unknown) {
+    const msg =
+      error instanceof Error ? error.message : 'Gagal menyimpan data wali kelas secara massal.';
+    const status = msg.includes('Wali Kelas') ? 403 : 400;
     res.status(status).json({ error: msg });
   }
 });

@@ -112,6 +112,7 @@ export const schoolSettings = pgTable('school_settings', {
     coverPrincipalSignatureUrl: text('cover_principal_signature_url').default('').notNull(),
     coverShowSignatureImage: boolean('cover_show_signature_image').default(true).notNull(),
     portalEnabled: boolean('portal_enabled').default(true).notNull(),
+    loginSlidesJson: text('login_slides_json').default('[]').notNull(),
     updatedAt: timestamp('updated_at').defaultNow(),
   });
 

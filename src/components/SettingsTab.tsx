@@ -1,6 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Image as ImageIcon, Save } from 'lucide-react';
-import { SchoolSettings, normalizeSafeImageUrl } from '../types/rapor';
+import {
+  ArrowDown,
+  ArrowUp,
+  Image as ImageIcon,
+  Plus,
+  RotateCcw,
+  Save,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react';
+import {
+  DEFAULT_LOGIN_SLIDES,
+  LoginSlideItem,
+  SchoolSettings,
+  normalizeSafeImageUrl,
+  parseLoginSlidesJson,
+} from '../types/rapor';
 
 interface SettingsTabProps {
   schoolSettings: SchoolSettings;
@@ -63,22 +78,67 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onOpenBackup,
 }) => {
   const [form, setForm] = useState(schoolSettings);
+  const [slides, setSlides] = useState<LoginSlideItem[]>(() =>
+    parseLoginSlidesJson(schoolSettings.loginSlidesJson)
+  );
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
     setForm(schoolSettings);
+    setSlides(parseLoginSlidesJson(schoolSettings.loginSlidesJson));
   }, [schoolSettings]);
+
+  const updateSlide = (index: number, patch: Partial<LoginSlideItem>) => {
+    setSlides((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item))
+    );
+  };
+
+  const addSlide = () => {
+    if (slides.length >= 8) return;
+    setSlides((prev) => [
+      ...prev,
+      {
+        id: `slide-${Date.now()}`,
+        title: `Slide ${prev.length + 1}`,
+        description: 'Tambahkan keterangan singkat tentang layanan atau kegiatan sekolah.',
+        imageUrl: '',
+      },
+    ]);
+  };
+
+  const removeSlide = (index: number) => {
+    setSlides((prev) => (prev.length <= 1 ? prev : prev.filter((_, idx) => idx !== index)));
+  };
+
+  const moveSlide = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= slides.length) return;
+    setSlides((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  };
+
+  const resetSlidesToDefault = () => {
+    setSlides(DEFAULT_LOGIN_SLIDES.map((item) => ({ ...item })));
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setFeedback(null);
     try {
-      await onSaveSettings(form);
+      await onSaveSettings({
+        ...form,
+        loginSlidesJson: JSON.stringify(slides),
+      });
       setFeedback({
         type: 'ok',
-        text: 'Identitas sekolah, logo, tanda tangan digital, dan pengaturan rapor berhasil diperbarui.',
+        text: 'Identitas sekolah, logo, tanda tangan digital, slideshow login, dan pengaturan rapor berhasil diperbarui.',
       });
     } catch (err: unknown) {
       setFeedback({
@@ -367,7 +427,139 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </div>
         </div>
 
-        <div className="pt-3 border-t border-slate-200">
+        {/* Slideshow Halaman Login (Admin Configurable via Google Drive Link) */}
+        <div className="space-y-4 pt-2">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-blue-800" />
+                <h2 className="text-sm font-bold text-slate-950">
+                  Slideshow Halaman Login (Link Google Drive)
+                </h2>
+              </div>
+              <p className="text-xs text-slate-500 mt-1">
+                Atur gambar dan teks slideshow pada panel kiri halaman login. Tempel link Google Drive berizin{' '}
+                <span className="font-semibold text-slate-700">Siapa saja yang memiliki link</span>{' '}
+                untuk mengganti gambar slide, atau kosongkan link jika ingin memakai kartu pratinjau E-Rapor bawaan.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={resetSlidesToDefault}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset Default
+              </button>
+              <button
+                type="button"
+                onClick={addSlide}
+                disabled={slides.length >= 8}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 disabled:opacity-50 rounded-lg whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Tambah Slide ({slides.length}/8)
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {slides.map((slide, idx) => (
+              <div
+                key={slide.id}
+                className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800">
+                    Slide #{idx + 1}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => moveSlide(idx, -1)}
+                      disabled={idx === 0}
+                      title="Geser ke atas"
+                      className="p-1.5 text-slate-600 hover:text-slate-950 hover:bg-white border border-slate-200 rounded-lg disabled:opacity-40"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveSlide(idx, 1)}
+                      disabled={idx === slides.length - 1}
+                      title="Geser ke bawah"
+                      className="p-1.5 text-slate-600 hover:text-slate-950 hover:bg-white border border-slate-200 rounded-lg disabled:opacity-40"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeSlide(idx)}
+                      disabled={slides.length <= 1}
+                      title="Hapus slide"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 border border-red-200 rounded-lg disabled:opacity-40 whitespace-nowrap shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Hapus
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Judul Slide
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={slide.title}
+                      onChange={(e) => updateSlide(idx, { title: e.target.value })}
+                      placeholder="Contoh: Cepat, Mudah, dan Terintegrasi"
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Link Gambar Google Drive (Opsional)
+                    </label>
+                    <input
+                      type="url"
+                      value={slide.imageUrl}
+                      onChange={(e) => updateSlide(idx, { imageUrl: e.target.value })}
+                      placeholder="https://drive.google.com/file/d/.../view"
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-800"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Deskripsi Singkat Slide
+                    </label>
+                    <textarea
+                      rows={2}
+                      maxLength={300}
+                      value={slide.description}
+                      onChange={(e) => updateSlide(idx, { description: e.target.value })}
+                      placeholder="Keterangan singkat yang muncul di bawah judul slide..."
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-800"
+                    />
+                  </div>
+                </div>
+
+                {slide.imageUrl.trim() ? (
+                  <DriveImagePreview url={slide.imageUrl} label={`Slide ${idx + 1}`} />
+                ) : (
+                  <div className="px-3 py-2 rounded-lg border border-dashed border-slate-300 bg-white text-[11px] text-slate-500">
+                    Link Drive kosong — slide ini akan menampilkan kartu pratinjau E-Rapor bawaan.
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-4">
           <label className="inline-flex items-center gap-2.5 text-sm font-medium text-slate-800 cursor-pointer">
             <input
               type="checkbox"
@@ -377,6 +569,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             />
             Aktifkan Portal Cek Rapor Murid Online (untuk rapor yang berstatus terpublikasi)
           </label>
+          <button
+            type="submit"
+            disabled={saving}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-800 hover:bg-blue-900 rounded-lg disabled:opacity-60 whitespace-nowrap shrink-0"
+          >
+            <Save className="w-3.5 h-3.5" />
+            {saving ? 'Menyimpan...' : 'Simpan Pengaturan'}
+          </button>
         </div>
       </div>
     </form>

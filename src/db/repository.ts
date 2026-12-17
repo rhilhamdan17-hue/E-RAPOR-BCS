@@ -112,6 +112,50 @@ export function sanitizeAvatarUrl(raw?: string | null): string {
   return sanitizeImageUrl(trimmed);
 }
 
+export function sanitizeLoginSlidesJson(raw?: unknown): string {
+  if (raw === undefined || raw === null) return '[]';
+  let parsed: unknown = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return '[]';
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      throw new Error('Format daftar slideshow login tidak valid.');
+    }
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error('Format daftar slideshow login harus berupa daftar slide.');
+  }
+  const cleaned: Array<{
+    id: string;
+    title: string;
+    description: string;
+    imageUrl: string;
+  }> = [];
+  for (let i = 0; i < parsed.length && cleaned.length < 8; i++) {
+    const row = parsed[i];
+    if (!row || typeof row !== 'object') continue;
+    const item = row as Record<string, unknown>;
+    const title = typeof item.title === 'string' ? item.title.trim().slice(0, 120) : '';
+    const description =
+      typeof item.description === 'string' ? item.description.trim().slice(0, 300) : '';
+    const imageUrl =
+      typeof item.imageUrl === 'string' ? sanitizeImageUrl(item.imageUrl) : '';
+    if (!title && !description && !imageUrl) continue;
+    cleaned.push({
+      id:
+        typeof item.id === 'string' && item.id.trim()
+          ? item.id.trim().slice(0, 40)
+          : `slide-${i + 1}`,
+      title: title || `Slide ${cleaned.length + 1}`,
+      description,
+      imageUrl,
+    });
+  }
+  return JSON.stringify(cleaned);
+}
+
 export function computePredicate(score: number, _kktp = 75): string {
   if (score >= 90) return 'A';
   if (score >= 80) return 'B';
@@ -1153,6 +1197,10 @@ export async function updateSchoolSettings(
     payload.coverPrincipalSignatureUrl !== undefined
       ? sanitizeImageUrl(payload.coverPrincipalSignatureUrl)
       : undefined;
+  const cleanLoginSlidesJson =
+    payload.loginSlidesJson !== undefined
+      ? sanitizeLoginSlidesJson(payload.loginSlidesJson)
+      : undefined;
 
   try {
     const updated = await db
@@ -1182,6 +1230,7 @@ export async function updateSchoolSettings(
         coverPrincipalSignatureUrl: cleanCoverPrincipalSigUrl,
         coverShowSignatureImage: payload.coverShowSignatureImage,
         portalEnabled: payload.portalEnabled,
+        loginSlidesJson: cleanLoginSlidesJson,
         updatedAt: new Date(),
       })
       .where(eq(schoolSettings.schoolId, ctx.schoolId))
@@ -1848,6 +1897,77 @@ export async function updateStudent(
   } catch (error) {
     console.error('Failed to updateStudent:', error);
     throw new Error('Gagal memperbarui data siswa.', { cause: error });
+  }
+}
+
+export async function updateStudentsHomeroomMetaBatch(
+  ctx: MemberContext,
+  items: Array<{
+    studentId: number;
+    sickDays: number;
+    permitDays: number;
+    absentDays: number;
+    homeroomNote: string;
+    promotionStatus: string;
+    isPublished: boolean;
+  }>
+) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return { updatedCount: 0 };
+  }
+  const studentIds = Array.from(
+    new Set(items.map((i) => Number(i.studentId)).filter((id) => Number.isInteger(id) && id > 0))
+  );
+  if (studentIds.length === 0) {
+    return { updatedCount: 0 };
+  }
+
+  const existingRows = await db
+    .select({
+      id: students.id,
+      classId: students.classId,
+    })
+    .from(students)
+    .where(and(eq(students.schoolId, ctx.schoolId), inArray(students.id, studentIds)));
+
+  const existingMap = new Map<number, number | null>(
+    existingRows.map((row) => [row.id, row.classId])
+  );
+
+  for (const sid of studentIds) {
+    if (!existingMap.has(sid)) {
+      throw new Error('Sebagian data siswa tidak ditemukan di sekolah ini.');
+    }
+    const classId = existingMap.get(sid);
+    if (!ctx.member.isAdmin && (classId === null || classId === undefined || !ctx.homeroomClassIds.includes(classId))) {
+      throw new Error('Hanya Wali Kelas atau Admin yang dapat mengubah data absensi & catatan siswa ini.');
+    }
+  }
+
+  try {
+    let updatedCount = 0;
+    await db.transaction(async (tx) => {
+      for (const item of items) {
+        const sid = Number(item.studentId);
+        if (!existingMap.has(sid)) continue;
+        await tx
+          .update(students)
+          .set({
+            sickDays: Math.max(0, Math.round(Number(item.sickDays) || 0)),
+            permitDays: Math.max(0, Math.round(Number(item.permitDays) || 0)),
+            absentDays: Math.max(0, Math.round(Number(item.absentDays) || 0)),
+            homeroomNote: String(item.homeroomNote ?? ''),
+            promotionStatus: String(item.promotionStatus ?? 'Naik ke Kelas Berikutnya'),
+            isPublished: Boolean(item.isPublished),
+          })
+          .where(and(eq(students.id, sid), eq(students.schoolId, ctx.schoolId)));
+        updatedCount += 1;
+      }
+    });
+    return { updatedCount };
+  } catch (error) {
+    console.error('Failed to updateStudentsHomeroomMetaBatch:', error);
+    throw new Error('Gagal menyimpan daftar absensi dan catatan wali kelas.', { cause: error });
   }
 }
 
@@ -3401,6 +3521,46 @@ export async function lookupPublicReport(nisn: string) {
   }
 }
 
+export async function getPublicLoginConfig() {
+  try {
+    const rows = await db
+      .select({
+        schoolName: schoolSettings.schoolName,
+        schoolLogoUrl: schoolSettings.schoolLogoUrl,
+        loginSlidesJson: schoolSettings.loginSlidesJson,
+        portalEnabled: schoolSettings.portalEnabled,
+      })
+      .from(schoolSettings)
+      .orderBy(desc(schoolSettings.updatedAt), asc(schoolSettings.id))
+      .limit(1);
+
+    const row = rows[0];
+    if (!row) {
+      return {
+        schoolName: 'E-Rapor Digital',
+        schoolLogoUrl: '',
+        loginSlidesJson: '[]',
+        portalEnabled: true,
+      };
+    }
+
+    return {
+      schoolName: row.schoolName || 'E-Rapor Digital',
+      schoolLogoUrl: row.schoolLogoUrl || '',
+      loginSlidesJson: row.loginSlidesJson || '[]',
+      portalEnabled: Boolean(row.portalEnabled),
+    };
+  } catch (error) {
+    console.error('Failed to getPublicLoginConfig:', error);
+    return {
+      schoolName: 'E-Rapor Digital',
+      schoolLogoUrl: '',
+      loginSlidesJson: '[]',
+      portalEnabled: true,
+    };
+  }
+}
+
 export interface BackupPayload {
   version: number;
   exportedAt: string;
@@ -3433,6 +3593,7 @@ export interface BackupPayload {
       coverPrincipalSignatureUrl?: string;
       coverShowSignatureImage?: boolean;
       portalEnabled: boolean;
+      loginSlidesJson?: string;
     } | null;
     members?: Array<{
       id: number;
@@ -3611,6 +3772,7 @@ export async function exportBackupSnapshot(ctx: MemberContext): Promise<BackupPa
           coverPrincipalSignatureUrl: s.coverPrincipalSignatureUrl,
           coverShowSignatureImage: s.coverShowSignatureImage,
           portalEnabled: s.portalEnabled,
+          loginSlidesJson: s.loginSlidesJson,
         }
       : null;
 
@@ -4495,6 +4657,10 @@ export async function restoreBackupSnapshot(ctx: MemberContext, payload: BackupP
             coverPrincipalSignatureUrl: sanitizeImageUrl(cfg.coverPrincipalSignatureUrl),
             coverShowSignatureImage: cfg.coverShowSignatureImage !== false,
             portalEnabled: Boolean(cfg.portalEnabled),
+            loginSlidesJson:
+              cfg.loginSlidesJson !== undefined
+                ? sanitizeLoginSlidesJson(cfg.loginSlidesJson)
+                : '[]',
             updatedAt: new Date(),
           })
           .where(eq(schoolSettings.schoolId, ctx.schoolId));

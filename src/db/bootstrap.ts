@@ -5,7 +5,7 @@ declare global {
   var _schemaBootstrapVersion: string | undefined;
 }
 
-const SCHEMA_BOOTSTRAP_VERSION = '2026-12-16-kokurikuler-v1';
+const SCHEMA_BOOTSTRAP_VERSION = '2026-12-17-login-slides-v1';
 
 const SCHEMA_BOOTSTRAP_SQL = `
 CREATE TABLE IF NOT EXISTS users (
@@ -89,8 +89,10 @@ CREATE TABLE IF NOT EXISTS school_settings (
   cover_principal_signature_url TEXT NOT NULL DEFAULT '',
   cover_show_signature_image BOOLEAN NOT NULL DEFAULT TRUE,
   portal_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  login_slides_json TEXT NOT NULL DEFAULT '[]',
   updated_at TIMESTAMP DEFAULT NOW()
 );
+ALTER TABLE school_settings ADD COLUMN IF NOT EXISTS login_slides_json TEXT NOT NULL DEFAULT '[]';
 
 CREATE TABLE IF NOT EXISTS students (
   id SERIAL PRIMARY KEY,

@@ -27,6 +27,73 @@ export interface SchoolSettings {
   coverShowSignatureImage?: boolean;
   majorName?: string;
   portalEnabled: boolean;
+  loginSlidesJson?: string;
+}
+
+export interface LoginSlideItem {
+  id: string;
+  title: string;
+  description: string;
+  imageUrl: string;
+}
+
+export const DEFAULT_LOGIN_SLIDES: LoginSlideItem[] = [
+  {
+    id: 'slide-1',
+    title: 'Cepat, Mudah, dan Terintegrasi',
+    description:
+      'Kelola nilai akhir, deskripsi CP/TP, leger kelas, hingga nilai ijazah lintas tahun pelajaran dalam satu sistem.',
+    imageUrl: '',
+  },
+  {
+    id: 'slide-2',
+    title: 'Kokurikuler & Ekstrakurikuler',
+    description:
+      'Pilih kegiatan kokurikuler per kelas dan pantau keaktifan ekstrakurikuler murid dengan format cetak resmi.',
+    imageUrl: '',
+  },
+  {
+    id: 'slide-3',
+    title: 'Cetak Rapor A4 & Portal NISN',
+    description:
+      'Unduh PDF sampul dan rapor A4 ber-TTD digital, serta bagikan akses cek rapor mandiri menggunakan NISN.',
+    imageUrl: '',
+  },
+];
+
+export function parseLoginSlidesJson(raw?: string | null): LoginSlideItem[] {
+  if (!raw || typeof raw !== 'string' || !raw.trim()) {
+    return DEFAULT_LOGIN_SLIDES;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return DEFAULT_LOGIN_SLIDES;
+    }
+    const cleaned: LoginSlideItem[] = [];
+    for (let i = 0; i < parsed.length && cleaned.length < 8; i++) {
+      const row = parsed[i];
+      if (!row || typeof row !== 'object') continue;
+      const item = row as Record<string, unknown>;
+      const title = typeof item.title === 'string' ? item.title.trim().slice(0, 120) : '';
+      const description =
+        typeof item.description === 'string' ? item.description.trim().slice(0, 300) : '';
+      const imageUrl = typeof item.imageUrl === 'string' ? item.imageUrl.trim() : '';
+      if (!title && !description && !imageUrl) continue;
+      cleaned.push({
+        id:
+          typeof item.id === 'string' && item.id.trim()
+            ? item.id.trim().slice(0, 40)
+            : `slide-${i + 1}`,
+        title: title || `Slide ${cleaned.length + 1}`,
+        description,
+        imageUrl,
+      });
+    }
+    return cleaned.length > 0 ? cleaned : DEFAULT_LOGIN_SLIDES;
+  } catch {
+    return DEFAULT_LOGIN_SLIDES;
+  }
 }
 
 export interface SchoolMajor {
